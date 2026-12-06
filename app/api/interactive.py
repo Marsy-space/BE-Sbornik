@@ -1,5 +1,6 @@
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy import text
 from typing import List
 
 from app.db import get_db
@@ -123,6 +124,49 @@ async def websocket_chat_endpoint(
 
 
 
+STATIC_RECIPE_TITLES = {
+    1: "Классические пышные сырники",
+    2: "Сырники без глютена с черникой",
+    3: "Запеченные сырники в духовке",
+    4: "Запеченный лосось в травах",
+    5: "Классический русский борщ",
+    6: "Медовик по бабушкиному рецепту",
+}
+
+
+def _format_dt(dt):
+    if not dt:
+        return None
+    return dt.isoformat() if dt.tzinfo else dt.isoformat() + "Z"
+
+
+@router.get("/recipes/{recipe_id}/comments")
+def get_recipe_comments(recipe_id: int, db: Session = Depends(get_db)):
+    """Получить историю комментариев к рецепту (доступно всем)"""
+    reviews = (
+        db.query(Review)
+        .filter(Review.recipe_id == recipe_id)
+        .order_by(Review.created_at.asc(), Review.id.asc())
+        .all()
+    )
+
+    result = []
+    for rev in reviews:
+        if not rev.comment:
+            continue
+        user = rev.user
+        result.append({
+            "id": rev.id,
+            "recipe_id": rev.recipe_id,
+            "user_id": rev.user_id,
+            "username": user.username if user else f"Пользователь #{rev.user_id}",
+            "avatar_url": user.avatar_url if user else None,
+            "comment": rev.comment,
+            "created_at": _format_dt(rev.created_at),
+        })
+    return result
+
+
 @router.websocket("/ws/recipe/{recipe_id}/chat/{user_id}")
 async def recipe_chat_endpoint(
     websocket: WebSocket,
@@ -131,27 +175,61 @@ async def recipe_chat_endpoint(
     db: Session = Depends(get_db)
 ):
     """
-    WebSocket-комната для обсуждения рецепта в реальном времени.
-    Сообщения автоматически сохраняются как отзывы/комментарии в базу данных,
-    чтобы они не пропадали при перезагрузке страницы.
+    WebSocket-комната для комментариев рецепта в реальном времени.
+    Читать могут все (гость подключается с user_id=0), писать — только зарегистрированные.
     """
-    await manager.connect_to_recipe(websocket, recipe_id, user_id)
+    await manager.connect_to_recipe(websocket, recipe_id)
     try:
         while True:
             data = await websocket.receive_text()
+            text_msg = data.strip()
+            if not text_msg:
+                continue
 
-            
+            # Проверяем, что отправитель — зарегистрированный пользователь
+            user = db.query(User).filter(User.id == user_id).first() if user_id > 0 else None
+            if not user or user.is_blocked:
+                await websocket.send_text('{"type": "error", "detail": "Оставлять комментарии могут только зарегистрированные пользователи."}')
+                continue
+
+            # Если рецепты пока статичные и записи с таким id ещё нет в БД — создаём её для FK
+            recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+            if not recipe:
+                recipe = Recipe(
+                    id=recipe_id,
+                    title=STATIC_RECIPE_TITLES.get(recipe_id, f"Рецепт #{recipe_id}"),
+                    cooking_time=30,
+                    servings=2,
+                    author_id=user.id,
+                )
+                db.add(recipe)
+                db.commit()
+                try:
+                    db.execute(text("SELECT setval(pg_get_serial_sequence('recipes', 'id'), COALESCE((SELECT MAX(id) FROM recipes), 1))"))
+                    db.commit()
+                except Exception:
+                    db.rollback()
+
             new_review = Review(
                 recipe_id=recipe_id,
-                user_id=user_id,
-                rating=5,  
-                comment=data
+                user_id=user.id,
+                rating=5,
+                comment=text_msg,
             )
             db.add(new_review)
             db.commit()
+            db.refresh(new_review)
 
-            
-            await manager.broadcast_to_recipe(recipe_id, user_id, data)
+            await manager.broadcast_to_recipe(recipe_id, {
+                "type": "comment",
+                "id": new_review.id,
+                "recipe_id": recipe_id,
+                "user_id": user.id,
+                "username": user.username,
+                "avatar_url": user.avatar_url,
+                "comment": new_review.comment,
+                "created_at": _format_dt(new_review.created_at),
+            })
 
     except WebSocketDisconnect:
-        manager.disconnect_from_recipe(recipe_id, user_id)
+        manager.disconnect_from_recipe(recipe_id, websocket)
