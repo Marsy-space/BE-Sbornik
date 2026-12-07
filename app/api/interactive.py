@@ -233,3 +233,6 @@ async def recipe_chat_endpoint(
 
     except WebSocketDisconnect:
         manager.disconnect_from_recipe(recipe_id, websocket)
+    except Exception as e:
+        print(f"[WS ERROR] {e}")
+        manager.disconnect_from_recipe(recipe_id, websocket)

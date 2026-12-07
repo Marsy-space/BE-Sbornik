@@ -2,13 +2,14 @@ import json
 from fastapi import WebSocket
 from typing import Dict, List
 
-
 class ConnectionManager:
-
     def __init__(self):
         self.active_connections: Dict[int, dict] = {}
+        # Для чата поддержки: {user_id: socket}
+        # Для чата рецепта: {recipe_id: [socket1, socket2, ...]}
         self.recipe_rooms: Dict[int, List[WebSocket]] = {}
 
+    # --- Чат поддержки ---
     async def connect(self, websocket: WebSocket, user_id: int, role: str):
         await websocket.accept()
         self.active_connections[user_id] = {"socket": websocket, "role": role}
@@ -18,16 +19,15 @@ class ConnectionManager:
             del self.active_connections[user_id]
 
     async def broadcast_announcement(self, sender_id: int, message: str):
-        """Рассылка сообщения всем онлайн пользователям от админа/модератора"""
         if self.active_connections.get(sender_id, {}).get("role") not in ["admin", "moderator"]:
             return
-
         for uid, conn in list(self.active_connections.items()):
             try:
                 await conn["socket"].send_text(f"[РАССЫЛКА ОТ АДМИНА]: {message}")
             except Exception:
                 pass
 
+    # --- Чат рецепта ---
     async def connect_to_recipe(self, websocket: WebSocket, recipe_id: int):
         await websocket.accept()
         if recipe_id not in self.recipe_rooms:
@@ -42,21 +42,16 @@ class ConnectionManager:
                 del self.recipe_rooms[recipe_id]
 
     async def broadcast_to_recipe(self, recipe_id: int, payload: dict):
-        """Рассылка комментария всем, кто открыл страницу этого рецепта"""
         if recipe_id not in self.recipe_rooms:
             return
-
         message_json = json.dumps(payload, ensure_ascii=False)
         dead_sockets = []
-
         for ws in list(self.recipe_rooms[recipe_id]):
             try:
                 await ws.send_text(message_json)
             except Exception:
                 dead_sockets.append(ws)
-
         for ws in dead_sockets:
             self.disconnect_from_recipe(recipe_id, ws)
-
 
 manager = ConnectionManager()
