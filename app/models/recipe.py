@@ -19,6 +19,7 @@ class Ingredient(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), unique=True, nullable=False)
     unit = Column(String(20), nullable=False, default="гр")
+    is_allergen = Column(Boolean, default=False, nullable=False)
 
 class RecipeIngredient(Base):
     __tablename__ = "recipe_ingredients"
