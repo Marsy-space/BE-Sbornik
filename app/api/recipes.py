@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from sqlalchemy import func, event
+from fastapi import APIRouter, Depends, HTTPException, status, Security
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
@@ -8,6 +8,9 @@ from app.models.recipe import Recipe, RecipeIngredient, Step, Category, Favorite
 from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate
 from app.core.security import get_current_user, get_current_user_optional
 from app.models.user import User
+from app.recipe_data import STATIC_RECIPES
+
+RECIPE_NOT_FOUND = "Рецепт не найден"
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
 
@@ -101,6 +104,8 @@ def get_recipes(
     recipes = query.offset(offset).limit(limit).all()
     return _mark_favorites(db, recipes, current_user)
 
+optional_oauth2_scheme = HTTPBearer(auto_error=False)
+
 @router.get("/{recipe_id}", response_model=RecipeOut)
 def get_recipe(
     recipe_id: int,
@@ -118,6 +123,23 @@ def get_recipe(
             raise HTTPException(status_code=403, detail="Это приватный рецепт")
 
     _mark_favorites(db, [recipe], current_user)
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(optional_oauth2_scheme)
+):
+    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+    
+    if recipe.is_private:
+        if not credentials:
+            raise HTTPException(status_code=403, detail="Это приватный рецепт. Войдите в систему.")
+        
+        try:
+            current_user = get_current_user(credentials.credentials, db)
+            if recipe.author_id != current_user.id:
+                raise HTTPException(status_code=403, detail="Это приватный рецепт")
+        except Exception:
+            raise HTTPException(status_code=403, detail="Недействительный токен")
+            
     return recipe
 
 @router.post("/", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
@@ -160,7 +182,7 @@ def delete_recipe(
 ):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
-        raise HTTPException(status_code=404, detail="Рецепт не найден")
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     if recipe.author_id != current_user.id and current_user.role_id != 3:
         raise HTTPException(status_code=403, detail="Недостаточно прав для удаления этого рецепта")
 
@@ -176,7 +198,7 @@ def update_recipe(
 ):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
-        raise HTTPException(status_code=404, detail="Рецепт не найден")
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     if recipe.author_id != current_user.id and current_user.role_id != 3:
         raise HTTPException(status_code=403, detail="Вы не можете редактировать чужой рецепт")
 
@@ -216,4 +238,12 @@ def update_recipe(
 
     db.commit()
     db.refresh(recipe)
+    return recipe
+
+@router.get("/{recipe_id}/details")
+def get_recipe_details(recipe_id: int):
+    """Возвращает полную информацию о рецепте (шаги, ингредиенты) из статического словаря"""
+    recipe = STATIC_RECIPES.get(recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     return recipe

@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field
 from typing import List, Optional
 from datetime import datetime
+from app.schemas.user import UserOut
 
 # Ingredient Schemas
 class IngredientBase(BaseModel):
@@ -12,6 +13,7 @@ class IngredientCreate(IngredientBase):
 
 class IngredientOut(IngredientBase):
     id: int
+    is_allergen: bool
     class Config:
         from_attributes = True
 
@@ -79,6 +81,7 @@ class RecipeOut(BaseModel):
     is_private: bool = False
     is_favorite: bool = False
     author_id: int
+    author: Optional[UserOut] = None
     category: Optional[CategoryOut]
     ingredients: List[RecipeIngredientOut]
     steps: List[StepOut]
