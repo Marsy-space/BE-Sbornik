@@ -1,5 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
-from fastapi.security import OAuth2PasswordBearer
+from fastapi import APIRouter, Depends, HTTPException, status, Security
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from typing import List, Optional
 
@@ -8,6 +8,7 @@ from app.models.recipe import Recipe, RecipeIngredient, Step, Category, Favorite
 from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate
 from app.core.security import get_current_user
 from app.models.user import User
+from app.recipe_data import STATIC_RECIPES
 
 RECIPE_NOT_FOUND = "Рецепт не найден"
 
@@ -32,21 +33,28 @@ def get_recipes(
     
     return query.offset(offset).limit(limit).all()
 
+optional_oauth2_scheme = HTTPBearer(auto_error=False)
+
 @router.get("/{recipe_id}", response_model=RecipeOut)
 def get_recipe(
-    recipe_id: int, 
+    recipe_id: int,
     db: Session = Depends(get_db),
-    current_user: Optional[User] = Depends(get_current_user) # Если токена нет, вернет None (нужно сделать зависимость необязательной)
+    credentials: Optional[HTTPAuthorizationCredentials] = Security(optional_oauth2_scheme)
 ):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
-        
+    
     if recipe.is_private:
-        # Если рецепт приватный, пускаем только автора (или тех, кому разрешено)
-        if not current_user or recipe.author_id != current_user.id:
-            # Тут можно добавить проверку RecipeAccess, если будем делать "друзей"
-            raise HTTPException(status_code=403, detail="Это приватный рецепт")
+        if not credentials:
+            raise HTTPException(status_code=403, detail="Это приватный рецепт. Войдите в систему.")
+        
+        try:
+            current_user = get_current_user(credentials.credentials, db)
+            if recipe.author_id != current_user.id:
+                raise HTTPException(status_code=403, detail="Это приватный рецепт")
+        except Exception:
+            raise HTTPException(status_code=403, detail="Недействительный токен")
             
     return recipe
 
@@ -146,4 +154,12 @@ def update_recipe(
         
     db.commit()
     db.refresh(recipe)
+    return recipe
+
+@router.get("/{recipe_id}/details")
+def get_recipe_details(recipe_id: int):
+    """Возвращает полную информацию о рецепте (шаги, ингредиенты) из статического словаря"""
+    recipe = STATIC_RECIPES.get(recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     return recipe
