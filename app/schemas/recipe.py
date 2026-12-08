@@ -13,6 +13,7 @@ class IngredientCreate(IngredientBase):
 
 class IngredientOut(IngredientBase):
     id: int
+    is_allergen: bool
     class Config:
         from_attributes = True
 
