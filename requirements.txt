@@ -9,3 +9,4 @@ pydantic[email]
 pydantic-settings
 loguru
 pytest
+uvicorn[standard]

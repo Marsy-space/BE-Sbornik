@@ -78,6 +78,8 @@ class RecipeOut(BaseModel):
     servings: int
     calories: Optional[int]
     image_url: Optional[str]
+    is_private: bool = False
+    is_favorite: bool = False
     author_id: int
     author: Optional[UserOut] = None
     category: Optional[CategoryOut]
