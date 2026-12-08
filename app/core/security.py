@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from typing import Optional
 from jose import jwt, JWTError
 import bcrypt
 from fastapi import Depends, HTTPException, status
@@ -9,6 +10,8 @@ from app.db import get_db
 from app.models.user import User
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+# Необязательная авторизация: без токена не падает с 401, а отдаёт None
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)
 
 def hash_password(password: str) -> str:
     # Ограничиваем длину пароля 72 байтами (требование bcrypt)
@@ -49,6 +52,25 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
     if user.is_blocked:
         raise HTTPException(status_code=403, detail="Пользователь заблокирован")
+    return user
+
+def get_current_user_optional(
+    token: Optional[str] = Depends(oauth2_scheme_optional),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """Возвращает пользователя, если передан валидный токен, иначе None (для гостей)."""
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM])
+        user_id = payload.get("sub")
+        if user_id is None:
+            return None
+    except JWTError:
+        return None
+    user = db.query(User).filter(User.id == int(user_id)).first()
+    if user is None or user.is_blocked:
+        return None
     return user
 
 def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
