@@ -23,6 +23,7 @@ def add_favorite(recipe_id: int, db: Session = Depends(get_db), current_user: Us
     db.commit()
     return {"message": "Рецепт добавлен в избранное"}
 
+
 @router.delete("/recipes/{recipe_id}/favorite")
 def remove_favorite(recipe_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     fav = db.query(Favorite).filter(Favorite.user_id == current_user.id, Favorite.recipe_id == recipe_id).first()
@@ -38,24 +39,27 @@ def add_review(recipe_id: int, data: ReviewCreate, db: Session = Depends(get_db)
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         raise HTTPException(status_code=404, detail="Рецепт не найден")
-        
+    if recipe.is_private:
+        raise HTTPException(status_code=403, detail="Комментарии отключены для приватных рецептов")
+
     review = Review(recipe_id=recipe_id, user_id=current_user.id, rating=data.rating, comment=data.comment)
     db.add(review)
     db.commit()
     db.refresh(review)
     return review
 
+
 # --- Поиск по ингредиентам ("Что приготовить") ---
 @router.post("/recipes/search-by-ingredients", response_model=List[RecipeOut])
 def search_by_ingredients(payload: SearchByIngredientsRequest, db: Session = Depends(get_db)):
     if not payload.ingredient_ids:
         return []
-    
+
     # 1. Ищем рецепты, в которых есть все/любой из нужных ингредиентов
     query = db.query(Recipe).join(RecipeIngredient).filter(
         RecipeIngredient.ingredient_id.in_(payload.ingredient_ids)
     )
-    
+
     # 2. Если переданы аллергены, исключаем рецепты, где они встречаются
     if payload.exclude_ingredient_ids:
         # Подзапрос: получаем ID рецептов, которые содержат запрещенные ингредиенты
@@ -64,11 +68,12 @@ def search_by_ingredients(payload: SearchByIngredientsRequest, db: Session = Dep
         )
         # Отфильтровываем эти рецепты из общего поиска
         query = query.filter(Recipe.id.notin_(excluded_recipes_subquery))
-    
+
     # 3. Группируем, чтобы избежать дубликатов при JOIN
     matching_recipes = query.group_by(Recipe.id).all()
-    
+
     return matching_recipes
+
 
 # --- Список покупок ---
 @router.post("/shopping-list/add-recipe/{recipe_id}")
@@ -87,10 +92,10 @@ def add_recipe_to_shopping_list(recipe_id: int, db: Session = Depends(get_db), c
     db.commit()
     return {"message": "Ингредиенты добавлены в список покупок"}
 
+
 @router.get("/shopping-list", response_model=List[ShoppingItemOut])
 def get_shopping_list(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return db.query(ShoppingListItem).filter(ShoppingListItem.user_id == current_user.id).all()
-
 
 
 @router.websocket("/ws/chat/{user_id}")
@@ -113,7 +118,7 @@ async def websocket_chat_endpoint(
                 for uid, conn in manager.active_connections.items():
                     if conn["role"] in ["admin", "moderator"]:
                         await conn["socket"].send_text(f"[Техподдержка] Пользователь #{user_id}: {support_text}")
-                
+
                 await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
 
             else:
@@ -121,7 +126,6 @@ async def websocket_chat_endpoint(
 
     except WebSocketDisconnect:
         manager.disconnect(user_id)
-
 
 
 STATIC_RECIPE_TITLES = {
@@ -143,6 +147,10 @@ def _format_dt(dt):
 @router.get("/recipes/{recipe_id}/comments")
 def get_recipe_comments(recipe_id: int, db: Session = Depends(get_db)):
     """Получить историю комментариев к рецепту (доступно всем)"""
+    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    if recipe and recipe.is_private:
+        return []
+
     reviews = (
         db.query(Review)
         .filter(Review.recipe_id == recipe_id)
@@ -194,6 +202,10 @@ async def recipe_chat_endpoint(
 
             # Если рецепты пока статичные и записи с таким id ещё нет в БД — создаём её для FK
             recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+            if recipe and recipe.is_private:
+                await websocket.send_text('{"type": "error", "detail": "Комментарии отключены для приватных рецептов."}')
+                continue
+
             if not recipe:
                 recipe = Recipe(
                     id=recipe_id,

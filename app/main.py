@@ -6,11 +6,17 @@ from app.db import Base, engine, SessionLocal
 from app.models import User, Role, Recipe, RecipeAccess, Category, Ingredient, Favorite, Review
 from app.core.logging import get_logger
 from app.api import auth, recipes, favorites, admin, upload, interactive, dictionaries, logs
+from sqlalchemy import text
 
 logger = get_logger()
 
 Base.metadata.create_all(bind=engine)
-
+with engine.begin() as conn:
+    try:
+        conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS allergens VARCHAR(255) DEFAULT ''"))
+        conn.execute(text("ALTER TABLE ingredients ADD COLUMN IF NOT EXISTS is_allergen BOOLEAN NOT NULL DEFAULT FALSE"))
+    except Exception:
+        pass
 def seed_roles():
     db = SessionLocal()
     try:
