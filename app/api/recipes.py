@@ -1,6 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Security
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, Depends, HTTPException, status, Query
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import event, func
 from typing import List, Optional
 
 from app.db import get_db, engine
@@ -14,8 +14,8 @@ RECIPE_NOT_FOUND = "Рецепт не найден"
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
 
+
 # SQLite сравнивает регистр только у латиницы: ilike("бор") не найдёт "Борщ".
-# Регистрируем свою функцию нижнего регистра, которая понимает кириллицу.
 @event.listens_for(engine, "connect")
 def _register_sqlite_functions(dbapi_conn, _record):
     if engine.dialect.name == "sqlite":
@@ -23,8 +23,7 @@ def _register_sqlite_functions(dbapi_conn, _record):
             "py_lower", 1, lambda v: v.lower() if isinstance(v, str) else v
         )
 
-# Аллергены определяем по названию ингредиента (отдельной таблицы аллергенов в БД нет).
-# Подстроки в нижнем регистре; список можно расширять.
+
 ALLERGEN_KEYWORDS = {
     "gluten":  ["мук", "пшениц", "хлеб", "манк", "макарон", "паста", "овсян", "ржан", "ячмен", "булгур", "кускус"],
     "lactose": ["молок", "сливк", "сливочн", "сметан", "сыр", "творог", "кефир", "йогурт", "ряженк"],
@@ -32,15 +31,17 @@ ALLERGEN_KEYWORDS = {
     "eggs":    ["яйц", "яичн"],
 }
 
-def _allergen_ingredient_ids(db: Session, allergens: List[str]) -> List[int]:
+
+def _allergen_ingredient_ids(db: Session, allergens: List[str], exclude_flagged: bool = False) -> List[int]:
     keywords = [k for a in allergens for k in ALLERGEN_KEYWORDS.get(a, [])]
-    if not keywords:
+    if not keywords and not exclude_flagged:
         return []
-    # Сравнение в Python, чтобы регистр кириллицы работал в любой СУБД (в т.ч. SQLite)
     return [
         ing.id for ing in db.query(Ingredient).all()
-        if any(k in ing.name.lower() for k in keywords)
+        if (exclude_flagged and ing.is_allergen)
+        or (keywords and any(k in ing.name.lower() for k in keywords))
     ]
+
 
 def _mark_favorites(db: Session, recipes: List[Recipe], user: Optional[User]) -> List[Recipe]:
     fav_ids = set()
@@ -54,21 +55,34 @@ def _mark_favorites(db: Session, recipes: List[Recipe], user: Optional[User]) ->
         r.is_favorite = r.id in fav_ids
     return recipes
 
+
 @router.get("/", response_model=List[RecipeOut])
 def get_recipes(
     limit: int = 10,
     offset: int = 0,
     category_id: Optional[List[int]] = Query(None),
+    author_id: Optional[int] = None,
     min_cooking_time: Optional[int] = None,
     max_cooking_time: Optional[int] = None,
     search: Optional[str] = None,
     exclude_allergens: Optional[List[str]] = Query(None),  # gluten, lactose, nuts, eggs
+    exclude_is_allergen: bool = False,
     sort: str = "popular",  # popular | time | new
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
-    # В публичный каталог попадают только неприватные рецепты
-    query = db.query(Recipe).filter(Recipe.is_private == False)  # noqa: E712
+    query = db.query(Recipe).options(
+        joinedload(Recipe.author),
+        joinedload(Recipe.category),
+    )
+
+    # Приватные рецепты показываем только если автор запрашивает свои рецепты
+    if author_id is not None:
+        query = query.filter(Recipe.author_id == author_id)
+        if not current_user or current_user.id != author_id:
+            query = query.filter(Recipe.is_private == False)  # noqa: E712
+    else:
+        query = query.filter(Recipe.is_private == False)  # noqa: E712
 
     if category_id:
         query = query.filter(Recipe.category_id.in_(category_id))
@@ -81,8 +95,8 @@ def get_recipes(
             query = query.filter(func.py_lower(Recipe.title).like(f"%{search.lower()}%"))
         else:
             query = query.filter(Recipe.title.ilike(f"%{search}%"))
-    if exclude_allergens:
-        bad_ids = _allergen_ingredient_ids(db, exclude_allergens)
+    if exclude_allergens or exclude_is_allergen:
+        bad_ids = _allergen_ingredient_ids(db, exclude_allergens or [], exclude_flagged=exclude_is_allergen)
         if bad_ids:
             query = query.filter(~Recipe.ingredients.any(RecipeIngredient.ingredient_id.in_(bad_ids)))
 
@@ -104,7 +118,6 @@ def get_recipes(
     recipes = query.offset(offset).limit(limit).all()
     return _mark_favorites(db, recipes, current_user)
 
-optional_oauth2_scheme = HTTPBearer(auto_error=False)
 
 @router.get("/{recipe_id}", response_model=RecipeOut)
 def get_recipe(
@@ -112,35 +125,22 @@ def get_recipe(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
-    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    recipe = (
+        db.query(Recipe)
+        .options(joinedload(Recipe.author), joinedload(Recipe.category))
+        .filter(Recipe.id == recipe_id)
+        .first()
+    )
     if not recipe:
-        raise HTTPException(status_code=404, detail="Рецепт не найден")
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
 
     if recipe.is_private:
-        # Если рецепт приватный, пускаем только автора (или тех, кому разрешено)
         if not current_user or recipe.author_id != current_user.id:
-            # Тут можно добавить проверку RecipeAccess, если будем делать "друзей"
             raise HTTPException(status_code=403, detail="Это приватный рецепт")
 
     _mark_favorites(db, [recipe], current_user)
-    credentials: Optional[HTTPAuthorizationCredentials] = Security(optional_oauth2_scheme)
-):
-    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
-    if not recipe:
-        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
-    
-    if recipe.is_private:
-        if not credentials:
-            raise HTTPException(status_code=403, detail="Это приватный рецепт. Войдите в систему.")
-        
-        try:
-            current_user = get_current_user(credentials.credentials, db)
-            if recipe.author_id != current_user.id:
-                raise HTTPException(status_code=403, detail="Это приватный рецепт")
-        except Exception:
-            raise HTTPException(status_code=403, detail="Недействительный токен")
-            
     return recipe
+
 
 @router.post("/", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
 def create_recipe(
@@ -156,7 +156,8 @@ def create_recipe(
         calories=data.calories,
         category_id=data.category_id,
         image_url=data.image_url,
-        author_id=current_user.id
+        is_private=data.is_private,
+        author_id=current_user.id,
     )
     db.add(recipe)
     db.flush()
@@ -174,6 +175,54 @@ def create_recipe(
     db.refresh(recipe)
     return recipe
 
+
+@router.post("/{recipe_id}/copy", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
+def copy_recipe_to_my_recipes(
+    recipe_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Сохранить копию любого доступного рецепта в свои приватные рецепты"""
+    original = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    if not original:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+    if original.is_private and original.author_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Нельзя добавить чужой приватный рецепт")
+
+    copied = Recipe(
+        title=original.title,
+        description=original.description,
+        cooking_time=original.cooking_time,
+        servings=original.servings,
+        calories=original.calories,
+        category_id=original.category_id,
+        image_url=original.image_url,
+        author_id=current_user.id,
+        is_private=True,
+    )
+    db.add(copied)
+    db.flush()
+
+    for ring in original.ingredients:
+        db.add(RecipeIngredient(
+            recipe_id=copied.id,
+            ingredient_id=ring.ingredient_id,
+            amount=ring.amount,
+        ))
+
+    for st in original.steps:
+        db.add(Step(
+            recipe_id=copied.id,
+            step_number=st.step_number,
+            description=st.description,
+            image_url=st.image_url,
+        ))
+
+    db.commit()
+    db.refresh(copied)
+    return copied
+
+
 @router.delete("/{recipe_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_recipe(
     recipe_id: int,
@@ -189,6 +238,7 @@ def delete_recipe(
     db.delete(recipe)
     db.commit()
 
+
 @router.put("/{recipe_id}", response_model=RecipeOut)
 def update_recipe(
     recipe_id: int,
@@ -202,16 +252,13 @@ def update_recipe(
     if recipe.author_id != current_user.id and current_user.role_id != 3:
         raise HTTPException(status_code=403, detail="Вы не можете редактировать чужой рецепт")
 
-    # Обновляем простые поля
     update_data = data.dict(exclude_unset=True)
-
     steps_data = update_data.pop("steps", None)
     ingredients_data = update_data.pop("ingredients", None)
 
     for key, value in update_data.items():
         setattr(recipe, key, value)
 
-    # Обновляем шаги (если они переданы)
     if steps_data is not None:
         db.query(Step).filter(Step.recipe_id == recipe.id).delete()
         for st in steps_data:
@@ -222,10 +269,8 @@ def update_recipe(
                 image_url=st.get("image_url")
             ))
 
-    # Обновляем ингредиенты (если они переданы)
     if ingredients_data is not None:
         db.query(RecipeIngredient).filter(RecipeIngredient.recipe_id == recipe.id).delete()
-
         added_ingredients = set()
         for ing in ingredients_data:
             if ing["ingredient_id"] not in added_ingredients:
@@ -239,6 +284,7 @@ def update_recipe(
     db.commit()
     db.refresh(recipe)
     return recipe
+
 
 @router.get("/{recipe_id}/details")
 def get_recipe_details(recipe_id: int):

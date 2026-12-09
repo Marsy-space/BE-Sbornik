@@ -9,7 +9,7 @@ class IngredientBase(BaseModel):
     unit: str = "гр"
 
 class IngredientCreate(IngredientBase):
-    pass
+    is_allergen: bool = False
 
 class IngredientOut(IngredientBase):
     id: int
@@ -55,6 +55,7 @@ class RecipeCreate(BaseModel):
     calories: Optional[int] = None
     category_id: Optional[int] = None
     image_url: Optional[str] = None
+    is_private: bool = False
     ingredients: List[RecipeIngredientInput] = []
     steps: List[StepInput] = []
 
