@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Security, Query
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import event, func
 from typing import List, Optional
+from sqlalchemy import event, func
 
 from app.db import get_db, engine
 from app.models.recipe import Recipe, RecipeIngredient, Step, Category, Favorite, Ingredient
@@ -135,6 +136,7 @@ def get_recipe(
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
 
     if recipe.is_private:
+        # Если рецепт приватный, пускаем только автора
         if not current_user or recipe.author_id != current_user.id:
             raise HTTPException(status_code=403, detail="Это приватный рецепт")
 
