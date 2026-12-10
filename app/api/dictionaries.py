@@ -46,7 +46,7 @@ def create_ingredient(
     if existing:
         return existing # Если уже есть, просто возвращаем его
         
-    ing = Ingredient(name=data.name, unit=data.unit)
+    ing = Ingredient(name=data.name, unit=data.unit, is_allergen=data.is_allergen)
     db.add(ing)
     db.commit()
     db.refresh(ing)
