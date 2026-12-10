@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Security
+from fastapi import APIRouter, Depends, HTTPException, status, Security, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 from typing import List, Optional
+from sqlalchemy import event, func
 
 from app.db import get_db, engine
 from app.models.recipe import Recipe, RecipeIngredient, Step, Category, Favorite, Ingredient
@@ -114,32 +115,14 @@ def get_recipe(
 ):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
-        raise HTTPException(status_code=404, detail="Рецепт не найден")
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
 
     if recipe.is_private:
-        # Если рецепт приватный, пускаем только автора (или тех, кому разрешено)
+        # Если рецепт приватный, пускаем только автора
         if not current_user or recipe.author_id != current_user.id:
-            # Тут можно добавить проверку RecipeAccess, если будем делать "друзей"
             raise HTTPException(status_code=403, detail="Это приватный рецепт")
 
     _mark_favorites(db, [recipe], current_user)
-    credentials: Optional[HTTPAuthorizationCredentials] = Security(optional_oauth2_scheme)
-):
-    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
-    if not recipe:
-        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
-    
-    if recipe.is_private:
-        if not credentials:
-            raise HTTPException(status_code=403, detail="Это приватный рецепт. Войдите в систему.")
-        
-        try:
-            current_user = get_current_user(credentials.credentials, db)
-            if recipe.author_id != current_user.id:
-                raise HTTPException(status_code=403, detail="Это приватный рецепт")
-        except Exception:
-            raise HTTPException(status_code=403, detail="Недействительный токен")
-            
     return recipe
 
 @router.post("/", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
