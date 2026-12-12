@@ -1,5 +1,7 @@
+-- Устанавливаем кодировку UTF-8 для корректной работы с русскими буквами
+SET client_encoding TO 'UTF8';
+
 -- 0. ПОДГОТОВКА БД (Аллергены)
--- Если колонки is_allergen еще нет, добавляем (в PostgreSQL можно использовать IF NOT EXISTS)
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'ingredients' AND COLUMN_NAME = 'is_allergen') THEN
@@ -18,16 +20,16 @@ INSERT INTO roles (id, name, description) VALUES
 (2, 'User', 'Авторизованный пользователь'),
 (3, 'Admin', 'Администратор системы');
 
--- Категории (с локальными путями!)
-INSERT INTO categories (id, name, description, image_url) VALUES 
-(1, 'Супы', 'Первые блюда', '/static/categories/soups.jpg'),
-(2, 'Салаты', 'Холодные закуски', '/static/categories/salads.jpg'),
-(3, 'Десерты', 'Сладкое', '/static/categories/desserts.jpg'),
-(4, 'Выпечка', 'Хлебобулочные изделия', '/static/categories/bakery.jpg'),
-(5, 'Завтраки', 'Утренняя еда', '/static/categories/breakfasts.webp'),
-(6, 'Обеды', 'Дневная еда', '/static/categories/lunches.jpg');
+-- Категории
+INSERT INTO categories (id, name, description) VALUES 
+(1, 'Супы', 'Первые блюда'),
+(2, 'Салаты', 'Холодные закуски'),
+(3, 'Десерты', 'Сладкое'),
+(4, 'Выпечка', 'Хлебобулочные изделия'),
+(5, 'Завтраки', 'Утренняя еда'),
+(6, 'Обеды', 'Дневная еда');
 
--- Ингредиенты (все 29 штук с флагом аллергена)
+-- Ингредиенты
 INSERT INTO ingredients (id, name, unit, is_allergen) VALUES 
 (1, 'Картофель', 'гр', false),
 (2, 'Морковь', 'гр', false),
@@ -59,12 +61,12 @@ INSERT INTO ingredients (id, name, unit, is_allergen) VALUES
 (28, 'Изюм светлый', 'гр', false),
 (29, 'Сметана', 'гр', false);
 
--- 3. ПОЛЬЗОВАТЕЛИ
-INSERT INTO users (id, username, email, password_hash, avatar_url, allergens, role_id) VALUES 
-(1, 'test_user', 'test@example.com', 'hashed_password_1', '/static/uploads/avatar_5_2f7dea474072463b85ca18be8db9729a.jpg', '{"gluten", "lactose"}', 2),
-(2, 'chef_anna', 'anna@example.com', 'hashed_password_2', '/static/uploads/avatar_2_0a4a12cb4db94096b6fbff130d4a1e5c.jpg', '{}', 2),
-(3, 'foodie_max', 'max@example.com', 'hashed_password_3', '/static/uploads/avatar_4_c57cd95a6ca44e23b5de77dac51d32c7.jpg', '{"nuts"}', 2),
-(4, 'admin', 'admin@example.com', 'hashed_password_4', NULL, '{}', 3); -- СРАЗУ ДАЕМ РОЛЬ АДМИНА (3)
+-- 3. ПОЛЬЗОВАТЕЛИ (ДОБАВЛЕНЫ is_blocked И is_verified)
+INSERT INTO users (id, username, email, password_hash, avatar_url, allergens, role_id, is_blocked, is_verified) VALUES 
+(1, 'test_user', 'test@example.com', 'hashed_password_1', '/static/uploads/avatar_5_2f7dea474072463b85ca18be8db9729a.jpg', '{"gluten", "lactose"}', 2, false, false),
+(2, 'chef_anna', 'anna@example.com', 'hashed_password_2', '/static/uploads/avatar_2_0a4a12cb4db94096b6fbff130d4a1e5c.jpg', '{}', 2, false, false),
+(3, 'foodie_max', 'max@example.com', 'hashed_password_3', '/static/uploads/avatar_4_c57cd95a6ca44e23b5de77dac51d32c7.jpg', '{"nuts"}', 2, false, false),
+(4, 'admin', 'admin@example.com', 'hashed_password_4', NULL, '{}', 3, false, false);
 
 SELECT setval('users_id_seq', (SELECT MAX(id) FROM users));
 
@@ -75,13 +77,12 @@ INSERT INTO recipes (id, title, description, cooking_time, servings, calories, a
 (3, 'Запеченные сырники в духовке', 'Готовятся без лишнего масла на пергаменте: получаются воздушными, как творожное суфле.', 30, 2, 220, 1, 5, '/static/uploads/syrniki-in-oven.jpg', false, NOW() - INTERVAL '3 days'),
 (4, 'Запеченный лосось в травах', 'Нежное филе с хрустящей корочкой, ароматом тимьяна, розмарина и свежего лимона.', 30, 2, 450, 1, 6, '/static/uploads/tuna.jpg', false, NOW() - INTERVAL '4 days'),
 (5, 'Классический русский борщ', 'Наваристый традиционный борщ на говяжьем бульоне со сладкой свеклой и чесноком.', 30, 2, 320, 1, 1, '/static/uploads/borshch.jpeg', false, NOW() - INTERVAL '5 days'),
-(6, 'Медовик по бабушкиному рецепту', 'Тающие во рту тонкие медовые коржи с нежнейшим кремом из домашней сметаны.', 30, 2, 480, 1, 3, '/static/uploads/medowik.webp', false, NOW() - INTERVAL '6 days')
-(7, "Пельмешки", "Любимые пельмещки", 14, 2, 52, 2, '/static/uploads/0ccc9d3ca6254b93a75d2bd820c26378.jpg', false, '2026-12-11 20:55:00.306585');
+(6, 'Медовик по бабушкиному рецепту', 'Тающие во рту тонкие медовые коржи с нежнейшим кремом из домашней сметаны.', 30, 2, 480, 1, 3, '/static/uploads/medowik.webp', false, NOW() - INTERVAL '6 days'),
+(7, 'Пельмешки', 'Любимые пельмещки', 14, 2, 52, 2, 6, '/static/uploads/0ccc9d3ca6254b93a75d2bd820c26378.jpg', false, '2026-12-11 20:55:00');
 
 SELECT setval('recipes_id_seq', (SELECT MAX(id) FROM recipes));
 
 -- 5. СВЯЗУЮЩИЕ ТАБЛИЦЫ (Ингредиенты)
--- Используем INSERT ... SELECT, чтобы не зависеть от жестких ID
 INSERT INTO recipe_ingredients (recipe_id, ingredient_id, amount)
 SELECT 1, id, 400 FROM ingredients WHERE name = 'Творог 9%'
 UNION ALL SELECT 1, id, 1 FROM ingredients WHERE name = 'Яйцо куриное'
@@ -111,28 +112,22 @@ UNION ALL SELECT 6, id, 600 FROM ingredients WHERE name = 'Сметана 25%';
 
 -- 6. ШАГИ ПРИГОТОВЛЕНИЯ
 INSERT INTO steps (recipe_id, step_number, description) VALUES 
--- Сырники (id=1)
 (1, 1, 'Выложите творог в глубокую миску. Разомните его вилкой до получения однородной консистенции без крупных комочков. Добавьте яйцо и сахар.'),
 (1, 2, 'Сформируйте из творожной массы небольшие аккуратные шарики. Обваляйте каждый шарик в муке, стряхните излишки и слегка приплюсните.'),
 (1, 3, 'Разогрейте растительное масло на сковороде с толстым дном. Выложите сырники и обжаривайте на среднем огне по 3-4 минуты с каждой стороны.'),
 (1, 4, 'Убавьте огонь до минимума, накройте сковороду крышкой и томите сырники еще 2 минуты, чтобы они полностью пропеклись внутри.'),
--- Тестовый суп (id=2)
 (2, 1, 'Подготовьте большую кастрюлю, налейте в нее много воды. Промойте и нарежьте овощи, затем поместите все ингредиенты в кастрюлю с водой.'),
 (2, 2, 'Доведите до кипения, далее варите на медленном огне до готовности (примерно 30 минут).'),
--- Сырники в духовке (id=3)
 (3, 1, 'Смешайте творог, яйца, манку и промытый изюм. Оставьте на 10 минут, чтобы манка набухла.'),
 (3, 2, 'Сформируйте сырники и выложите их на противень, застеленный пергаментом.'),
 (3, 3, 'Смажьте верхушки сметаной и отправьте в разогретую до 180°C духовку на 20-25 минут до золотистой корочки.'),
--- Лосось (id=4)
 (4, 1, 'Промойте филе лосося, обсушите бумажным полотенцем, натрите солью, перцем и сбрызните свежевыжатым лимонным соком.'),
 (4, 2, 'Смешайте оливковое масло с измельченным чесноком, веточками свежего тимьяна и розмарина. Смажьте этой ароматной смесью рыбу со всех сторон.'),
 (4, 3, 'Выложите лосось на противень, застеленный пергаментом, и запекайте в разогретой до 190°C духовке 15–20 минут до румяной корочки.'),
--- Борщ (id=5)
 (5, 1, 'Сварите говяжьи ребра до готовности (около 1.5 часов), периодически снимая пену.'),
 (5, 2, 'Добавьте в бульон нарезанный картофель и варите 10 минут.'),
 (5, 3, 'На сковороде обжарьте лук, морковь и свеклу с томатной пастой.'),
 (5, 4, 'Добавьте зажарку в бульон, затем капусту и варите до готовности. В конце добавьте чеснок и зелень.'),
--- Медовик (id=6)
 (6, 1, 'На водяной бане растопите сливочное масло, мед и сахар до однородности. Добавьте соду, перемешайте до появления пышной пены.'),
 (6, 2, 'В слегка остывшую массу вбейте яйца, затем постепенно введите просеянную муку и замесите мягкое, эластичное тесто. Разделите на части.'),
 (6, 3, 'Тонко раскатайте каждый кусок теста, наколите вилкой и выпекайте коржи при 180°C по 3-4 минуты до золотистого цвета. Обрежьте края по форме.'),

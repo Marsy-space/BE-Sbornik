@@ -9,7 +9,7 @@ services:
       DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-recipe_box}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-recipe_box}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
     volumes:
-      - uploads_data:/app/static/uploads
+      - ../static:/app/static
     depends_on:
       db:
         condition: service_healthy
@@ -32,4 +32,4 @@ services:
 
 volumes:
   postgres_data:
-  uploads_data:
+  #uploads_data:
