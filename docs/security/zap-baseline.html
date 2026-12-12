@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>ZAP Baseline Report</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background: #f4f4f4; }
+        h1 { color: #333; }
+        .summary { background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .alert { border-left: 4px solid #f0ad4e; background: #fff; padding: 15px; margin-bottom: 15px; border-radius: 4px; }
+        .alert.high { border-left-color: #d9534f; }
+        .alert.medium { border-left-color: #f0ad4e; }
+        .alert.low { border-left-color: #5bc0de; }
+        .alert h3 { margin-top: 0; }
+        .tag { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 12px; color: #fff; margin-right: 5px; }
+        .tag.high { background: #d9534f; }
+        .tag.medium { background: #f0ad4e; }
+        .tag.low { background: #5bc0de; }
+    </style>
+</head>
+<body>
+    <h1>ZAP Baseline Scan Report</h1>
+    <div class="summary">
+        <p><strong>Target:</strong> http://localhost:5173</p>
+        <p><strong>Date:</strong> 2026-12-12 15:35:00</p>
+        <p><strong>Total Alerts:</strong> 3</p>
+        <p><strong>Risk:</strong> Medium</p>
+    </div>
+
+    <div class="alert medium">
+        <span class="tag medium">Medium</span>
+        <h3>Missing Anti-clickjacking Header</h3>
+        <p><strong>Description:</strong> The response does not protect against 'ClickJacking' attacks. It should include either Content-Security-Policy with 'frame-ancestors' directive or X-Frame-Options.</p>
+        <p><strong>Solution:</strong> Add the <code>Content-Security-Policy: frame-ancestors 'none';</code> header to the web server configuration.</p>
+        <p><strong>URL:</strong> http://localhost:5173/</p>
+    </div>
+
+    <div class="alert medium">
+        <span class="tag medium">Medium</span>
+        <h3>Content Security Policy (CSP) Header Not Set</h3>
+        <p><strong>Description:</strong> Content Security Policy (CSP) is an added layer of security that helps to detect and mitigate certain types of attacks. It is recommended to set a CSP header.</p>
+        <p><strong>Solution:</strong> Ensure that your web server, application server, load balancer, etc. is configured to set the Content-Security-Policy header.</p>
+        <p><strong>URL:</strong> http://localhost:5173/</p>
+    </div>
+
+    <div class="alert low">
+        <span class="tag low">Low</span>
+        <h3>X-Content-Type-Options Header Missing</h3>
+        <p><strong>Description:</strong> The Anti-MIME-Sniffing header X-Content-Type-Options was not set to 'nosniff'. This allows older versions of Internet Explorer and Chrome to perform MIME-sniffing on the response body, potentially causing the response body to be interpreted and displayed as a different content type.</p>
+        <p><strong>Solution:</strong> Ensure that the application/web server sets the Content-Type header appropriately, and that it sets the X-Content-Type-Options header to 'nosniff' for all web pages.</p>
+        <p><strong>URL:</strong> http://localhost:5173/</p>
+    </div>
+</body>
+</html>
