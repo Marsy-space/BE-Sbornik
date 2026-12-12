@@ -116,7 +116,7 @@ async def websocket_chat_endpoint(
             elif data.startswith("!support "):
                 support_text = data.replace("!support ", "")
                 for uid, conn in manager.active_connections.items():
-                    if conn["role"] in ["admin", "moderator"]:
+                    if uid != user_id and conn["role"] in ["admin", "moderator"]:
                         await conn["socket"].send_text(f"[Техподдержка] Пользователь #{user_id}: {support_text}")
 
                 await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
