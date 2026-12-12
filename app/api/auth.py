@@ -83,11 +83,18 @@ def upload_avatar(
     current_user: Annotated[User, Depends(get_current_user)] = None
 ):
     allowed_extensions = {".jpg", ".jpeg", ".png", ".webp"}
-    file_extension = os.path.splitext(file.filename)[1].lower()
-    
+    content_type_map = {
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }
+    file_extension = os.path.splitext(file.filename or "")[1].lower()
+    if not file_extension and file.content_type:
+        file_extension = content_type_map.get(file.content_type.lower(), "")
+
     if file_extension not in allowed_extensions:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail="Разрешены только форматы JPG, PNG и WebP"
         )
 
