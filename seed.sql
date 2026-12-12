@@ -75,7 +75,8 @@ INSERT INTO recipes (id, title, description, cooking_time, servings, calories, a
 (3, 'Запеченные сырники в духовке', 'Готовятся без лишнего масла на пергаменте: получаются воздушными, как творожное суфле.', 30, 2, 220, 1, 5, '/static/uploads/syrniki-in-oven.jpg', false, NOW() - INTERVAL '3 days'),
 (4, 'Запеченный лосось в травах', 'Нежное филе с хрустящей корочкой, ароматом тимьяна, розмарина и свежего лимона.', 30, 2, 450, 1, 6, '/static/uploads/tuna.jpg', false, NOW() - INTERVAL '4 days'),
 (5, 'Классический русский борщ', 'Наваристый традиционный борщ на говяжьем бульоне со сладкой свеклой и чесноком.', 30, 2, 320, 1, 1, '/static/uploads/borshch.jpeg', false, NOW() - INTERVAL '5 days'),
-(6, 'Медовик по бабушкиному рецепту', 'Тающие во рту тонкие медовые коржи с нежнейшим кремом из домашней сметаны.', 30, 2, 480, 1, 3, '/static/uploads/medowik.webp', false, NOW() - INTERVAL '6 days');
+(6, 'Медовик по бабушкиному рецепту', 'Тающие во рту тонкие медовые коржи с нежнейшим кремом из домашней сметаны.', 30, 2, 480, 1, 3, '/static/uploads/medowik.webp', false, NOW() - INTERVAL '6 days')
+(7, "Пельмешки", "Любимые пельмещки", 14, 2, 52, 2, '/static/uploads/0ccc9d3ca6254b93a75d2bd820c26378.jpg', false, '2026-12-11 20:55:00.306585');
 
 SELECT setval('recipes_id_seq', (SELECT MAX(id) FROM recipes));
 
