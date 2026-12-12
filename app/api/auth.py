@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.db import get_db
-from app.schemas.user import UserCreate, UserLogin, UserOut, Token, EmailUpdate
+from app.schemas.user import UserCreate, UserLogin, UserOut, Token, EmailUpdate, ProfileUpdate
 from app.crud import user as crud_user
 from app.core.security import verify_password, create_access_token, get_current_user
 from app.core.email import send_verification_email
@@ -47,6 +47,22 @@ def verify_email(token: str, db: Session = Depends(get_db)):
     db.commit()
     return {"message": "Email успешно подтвержден!"}
 
+@router.patch("/me", response_model=UserOut)
+def update_profile(
+    data: ProfileUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if data.username is not None:
+        current_user.username = data.username.strip()
+    if data.allergens is not None:
+        current_user.allergens = ",".join(
+            a.strip() for a in data.allergens if a and a.strip()
+        )
+    db.commit()
+    db.refresh(current_user)
+    return current_user
+
 @router.patch("/me/email")
 def update_email(data: EmailUpdate, db: Session = Depends(get_db), current_user: Annotated[User, Depends(get_current_user)] = None):
     if crud_user.get_user_by_email(db, data.new_email):
@@ -67,11 +83,18 @@ def upload_avatar(
     current_user: Annotated[User, Depends(get_current_user)] = None
 ):
     allowed_extensions = {".jpg", ".jpeg", ".png", ".webp"}
-    file_extension = os.path.splitext(file.filename)[1].lower()
-    
+    content_type_map = {
+        "image/jpeg": ".jpg",
+        "image/png": ".png",
+        "image/webp": ".webp",
+    }
+    file_extension = os.path.splitext(file.filename or "")[1].lower()
+    if not file_extension and file.content_type:
+        file_extension = content_type_map.get(file.content_type.lower(), "")
+
     if file_extension not in allowed_extensions:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail="Разрешены только форматы JPG, PNG и WebP"
         )
 

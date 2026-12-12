@@ -65,13 +65,10 @@ def add_review(
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         raise HTTPException(status_code=404, detail="Рецепт не найден")
+    if recipe.is_private:
+        raise HTTPException(status_code=403, detail="Комментарии отключены для приватных рецептов")
 
-    review = Review(
-        recipe_id=recipe_id,
-        user_id=current_user.id,
-        rating=data.rating,
-        comment=data.comment,
-    )
+    review = Review(recipe_id=recipe_id, user_id=current_user.id, rating=data.rating, comment=data.comment)
     db.add(review)
     db.commit()
     db.refresh(review)
@@ -90,17 +87,12 @@ def search_by_ingredients(
     if not unique_ids:
         return []
 
-    query = (
-        db.query(Recipe)
-        .join(RecipeIngredient, RecipeIngredient.recipe_id == Recipe.id)
-        .filter(RecipeIngredient.ingredient_id.in_(unique_ids))
+    # 1. Ищем рецепты, в которых есть все/любой из нужных ингредиентов
+    query = db.query(Recipe).join(RecipeIngredient).filter(
+        RecipeIngredient.ingredient_id.in_(payload.ingredient_ids)
     )
 
-    if current_user is None:
-        query = query.filter(Recipe.is_private == False)  # noqa: E712
-    elif current_user.role_id != 3:
-        query = query.filter((Recipe.is_private == False) | (Recipe.author_id == current_user.id))  # noqa: E712
-
+    # 2. Если переданы аллергены, исключаем рецепты, где они встречаются
     if payload.exclude_ingredient_ids:
         excluded_recipes_subquery = db.query(RecipeIngredient.recipe_id).filter(
             RecipeIngredient.ingredient_id.in_(payload.exclude_ingredient_ids)
@@ -112,6 +104,7 @@ def search_by_ingredients(
         query = query.having(func.count(func.distinct(RecipeIngredient.ingredient_id)) == len(unique_ids))
 
     return query.all()
+
 
 
 # --- Список покупок ---
@@ -162,6 +155,9 @@ async def websocket_chat_endpoint(
                 support_text = data.replace("!support ", "", 1)
                 for _, conn in manager.active_connections.items():
                     if conn["role"] in ["admin", "moderator"]:
+                support_text = data.replace("!support ", "")
+                for uid, conn in manager.active_connections.items():
+                    if uid != user_id and conn["role"] in ["admin", "moderator"]:
                         await conn["socket"].send_text(f"[Техподдержка] Пользователь #{user_id}: {support_text}")
 
                 await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
@@ -192,6 +188,10 @@ def _format_dt(dt):
 @router.get("/recipes/{recipe_id}/comments")
 def get_recipe_comments(recipe_id: int, db: Session = Depends(get_db)):
     """Получить историю комментариев к рецепту (доступно всем)"""
+    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    if recipe and recipe.is_private:
+        return []
+
     reviews = (
         db.query(Review)
         .filter(Review.recipe_id == recipe_id)
@@ -245,6 +245,10 @@ async def recipe_chat_endpoint(
                 continue
 
             recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+            if recipe and recipe.is_private:
+                await websocket.send_text('{"type": "error", "detail": "Комментарии отключены для приватных рецептов."}')
+                continue
+
             if not recipe:
                 recipe = Recipe(
                     id=recipe_id,

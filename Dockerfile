@@ -19,8 +19,8 @@ RUN addgroup --system --gid 10001 app \
     && adduser --system --uid 10001 --ingroup app app
 
 WORKDIR /app
-RUN mkdir -p /app/logs \
-    && chown app:app /app /app/logs
+RUN mkdir -p /app/logs /app/static/uploads \
+    && chown -R app:app /app /app/logs /app/static
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=app:app app/ ./app/
 

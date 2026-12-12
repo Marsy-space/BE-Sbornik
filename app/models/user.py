@@ -27,5 +27,6 @@ class User(Base):
     is_verified = Column(Boolean, default=False) # Статус подтверждения email
     verify_token = Column(String(255), nullable=True) # Токен для подтверждения
     avatar_url = Column(String(500), nullable=True) # Ссылка на аватарку
+    allergens = Column(String(255), nullable=True, default="") # Список аллергенов через запятую
 
     role = relationship("Role", back_populates="users")
