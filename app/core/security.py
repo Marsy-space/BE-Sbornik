@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.db import get_db
 from app.models.user import User
 
+
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 # Необязательная авторизация: без токена не падает с 401, а отдаёт None
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/auth/login", auto_error=False)

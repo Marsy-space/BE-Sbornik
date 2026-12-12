@@ -1,15 +1,20 @@
+from typing import List, Optional
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import event, func
+from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, HTTPException, status, Security, Query
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session, joinedload
 from typing import List, Optional
 from sqlalchemy import event, func
 
-from app.db import get_db, engine
-from app.models.recipe import Recipe, RecipeIngredient, Step, Category, Favorite, Ingredient
-from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate
 from app.core.security import get_current_user, get_current_user_optional
+from app.crud import recipe as crud_recipe
+from app.db import engine, get_db
+from app.models.recipe import Favorite, Recipe
 from app.models.user import User
 from app.recipe_data import STATIC_RECIPES
+from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate
 
 RECIPE_NOT_FOUND = "Рецепт не найден"
 
@@ -126,19 +131,14 @@ def get_recipe(
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
-    recipe = (
-        db.query(Recipe)
-        .options(joinedload(Recipe.author), joinedload(Recipe.category))
-        .filter(Recipe.id == recipe_id)
-        .first()
-    )
+    recipe = crud_recipe.get_recipe(db, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
 
-    if recipe.is_private:
-        # Если рецепт приватный, пускаем только автора
-        if not current_user or recipe.author_id != current_user.id:
-            raise HTTPException(status_code=403, detail="Это приватный рецепт")
+    user_id = current_user.id if current_user else None
+    role_id = current_user.role_id if current_user else None
+    if not crud_recipe.can_view_recipe(db, recipe, user_id=user_id, role_id=role_id):
+        raise HTTPException(status_code=403, detail="Это приватный рецепт")
 
     _mark_favorites(db, [recipe], current_user)
     return recipe
@@ -148,34 +148,10 @@ def get_recipe(
 def create_recipe(
     data: RecipeCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    recipe = Recipe(
-        title=data.title,
-        description=data.description,
-        cooking_time=data.cooking_time,
-        servings=data.servings,
-        calories=data.calories,
-        category_id=data.category_id,
-        image_url=data.image_url,
-        is_private=data.is_private,
-        author_id=current_user.id,
-    )
-    db.add(recipe)
-    db.flush()
+    return crud_recipe.create_recipe(db, data, author_id=current_user.id)
 
-    added_ingredients = set()
-    for ing in data.ingredients:
-        if ing.ingredient_id not in added_ingredients:
-            db.add(RecipeIngredient(recipe_id=recipe.id, ingredient_id=ing.ingredient_id, amount=ing.amount))
-            added_ingredients.add(ing.ingredient_id)
-
-    for st in data.steps:
-        db.add(Step(recipe_id=recipe.id, step_number=st.step_number, description=st.description, image_url=st.image_url))
-
-    db.commit()
-    db.refresh(recipe)
-    return recipe
 
 
 @router.post("/{recipe_id}/copy", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
@@ -229,16 +205,16 @@ def copy_recipe_to_my_recipes(
 def delete_recipe(
     recipe_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    recipe = crud_recipe.get_recipe(db, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     if recipe.author_id != current_user.id and current_user.role_id != 3:
         raise HTTPException(status_code=403, detail="Недостаточно прав для удаления этого рецепта")
 
-    db.delete(recipe)
-    db.commit()
+    crud_recipe.delete_recipe(db, recipe_id, actor_id=current_user.id, actor_role_id=current_user.role_id)
+
 
 
 @router.put("/{recipe_id}", response_model=RecipeOut)
@@ -246,51 +222,28 @@ def update_recipe(
     recipe_id: int,
     data: RecipeUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    recipe = crud_recipe.get_recipe(db, recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     if recipe.author_id != current_user.id and current_user.role_id != 3:
         raise HTTPException(status_code=403, detail="Вы не можете редактировать чужой рецепт")
 
-    update_data = data.dict(exclude_unset=True)
-    steps_data = update_data.pop("steps", None)
-    ingredients_data = update_data.pop("ingredients", None)
+    updated = crud_recipe.update_recipe(
+        db,
+        recipe_id,
+        data,
+        actor_id=current_user.id,
+        actor_role_id=current_user.role_id,
+    )
+    
+    return updated
 
-    for key, value in update_data.items():
-        setattr(recipe, key, value)
-
-    if steps_data is not None:
-        db.query(Step).filter(Step.recipe_id == recipe.id).delete()
-        for st in steps_data:
-            db.add(Step(
-                recipe_id=recipe.id,
-                step_number=st["step_number"],
-                description=st["description"],
-                image_url=st.get("image_url")
-            ))
-
-    if ingredients_data is not None:
-        db.query(RecipeIngredient).filter(RecipeIngredient.recipe_id == recipe.id).delete()
-        added_ingredients = set()
-        for ing in ingredients_data:
-            if ing["ingredient_id"] not in added_ingredients:
-                db.add(RecipeIngredient(
-                    recipe_id=recipe.id,
-                    ingredient_id=ing["ingredient_id"],
-                    amount=ing["amount"]
-                ))
-                added_ingredients.add(ing["ingredient_id"])
-
-    db.commit()
-    db.refresh(recipe)
-    return recipe
 
 
 @router.get("/{recipe_id}/details")
 def get_recipe_details(recipe_id: int):
-    """Возвращает полную информацию о рецепте (шаги, ингредиенты) из статического словаря"""
     recipe = STATIC_RECIPES.get(recipe_id)
     if not recipe:
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)

@@ -11,16 +11,8 @@ from sqlalchemy import text, inspect
 logger = get_logger()
 
 Base.metadata.create_all(bind=engine)
-inspector = inspect(engine)
-with engine.begin() as conn:
-    if inspector.has_table("users"):
-        user_cols = {c["name"] for c in inspector.get_columns("users")}
-        if "allergens" not in user_cols:
-            conn.execute(text("ALTER TABLE users ADD COLUMN allergens VARCHAR(255) DEFAULT ''"))
-    if inspector.has_table("ingredients"):
-        ing_cols = {c["name"] for c in inspector.get_columns("ingredients")}
-        if "is_allergen" not in ing_cols:
-            conn.execute(text("ALTER TABLE ingredients ADD COLUMN is_allergen BOOLEAN NOT NULL DEFAULT FALSE"))
+
+
 def seed_roles():
     db = SessionLocal()
     try:
@@ -35,35 +27,43 @@ def seed_roles():
     finally:
         db.close()
 
+
 seed_roles()
+
 
 def seed_dictionaries():
     db = SessionLocal()
     try:
         if db.query(Category).count() == 0:
             db.add_all([
+                Category(name="Завтраки", description="Быстрые и сытные блюда для начала дня"),
                 Category(name="Супы", description="Первые блюда"),
                 Category(name="Салаты", description="Холодные закуски"),
-                Category(name="Десерты", description="Сладкое")
+                Category(name="Десерты", description="Сладкое"),
             ])
         if db.query(Ingredient).count() == 0:
             db.add_all([
-                Ingredient(name="Картофель", unit="гр"),
-                Ingredient(name="Морковь", unit="гр"),
-                Ingredient(name="Соль", unit="гр"),
-                Ingredient(name="Свекла", unit="гр"),
-                Ingredient(name="Мясо", unit="гр")
+                Ingredient(name="Картофель", unit="гр", is_allergen=False),
+                Ingredient(name="Морковь", unit="гр", is_allergen=False),
+                Ingredient(name="Соль", unit="гр", is_allergen=False),
+                Ingredient(name="Свёкла", unit="гр", is_allergen=False),
+                Ingredient(name="Мясо", unit="гр", is_allergen=False),
+                Ingredient(name="Пшеничная мука", unit="гр", is_allergen=True),
+                Ingredient(name="Молоко", unit="мл", is_allergen=True),
+                Ingredient(name="Яйца", unit="шт", is_allergen=True),
+                Ingredient(name="Грецкий орех", unit="гр", is_allergen=True),
             ])
         db.commit()
     finally:
         db.close()
+
 
 seed_dictionaries()
 
 app = FastAPI(
     title="Сборник рецептов API",
     description="Backend-сервис для платформы рецептов",
-    version="1.0.0"
+    version="1.0.0",
 )
 
 app.add_middleware(
@@ -84,6 +84,7 @@ app.include_router(upload.router)
 app.include_router(interactive.router)
 app.include_router(dictionaries.router)
 app.include_router(logs.router)
+
 
 @app.get("/")
 def root():
