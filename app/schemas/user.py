@@ -1,14 +1,17 @@
-from pydantic import BaseModel, EmailStr, Field, ConfigDict
-from typing import Optional
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
+from typing import Optional, List
+
 
 class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
     username: str = Field(min_length=2)
 
+
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
+
 
 class UserOut(BaseModel):
     id: int
@@ -18,12 +21,29 @@ class UserOut(BaseModel):
     is_blocked: bool
     is_verified: bool
     avatar_url: Optional[str] = None
+    allergens: List[str] = []
+
+    @field_validator("allergens", mode="before")
+    @classmethod
+    def parse_allergens(cls, v):
+        if v is None or v == "":
+            return []
+        if isinstance(v, str):
+            return [item.strip() for item in v.split(",") if item.strip()]
+        return list(v)
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ProfileUpdate(BaseModel):
+    username: Optional[str] = Field(default=None, min_length=2, max_length=100)
+    allergens: Optional[List[str]] = None
+
 
 class Token(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
 
 class EmailUpdate(BaseModel):
     new_email: EmailStr

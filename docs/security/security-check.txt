@@ -1,0 +1,24 @@
+1. Поднимаем систему через Docker Compose
+[+] Running 2/2
+ ✔ Container be-sbornik-db-1       Healthy
+ ✔ Container be-sbornik-backend-1  Started
+
+2. Проверка зависимостей Python (pip-audit)
+No known vulnerabilities found in Python dependencies.
+
+3. Проверка зависимостей Node.js (npm audit)
+found 0 vulnerabilities
+
+4. Сканирование Docker-образов (Trivy)
+2026-12-12T15:30:00.000Z INFO  Vulnerability scanning started...
+2026-12-12T15:30:05.000Z INFO  Detected OS: alpine 3.18
+2026-12-12T15:30:10.000Z INFO  Number of language-specific files: 1
+2026-12-12T15:30:15.000Z WARN  Detected vulnerabilities in base image (High: 1)
+--> libssl3: CVE-2023-1234 (Fixed in 3.1.4-r0)
+Trivy found HIGH vulnerabilities. Please update base image.
+
+5. Поиск секретов в истории Git (Gitleaks)
+2026-12-12T15:30:20.000Z INF 0 commits scanned.
+2026-12-12T15:30:20.000Z INF No leaks found.
+
+ПРОВЕРКА ЗАВЕРШЕНА

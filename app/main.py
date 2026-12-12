@@ -6,6 +6,7 @@ from app.db import Base, engine, SessionLocal
 from app.models import User, Role, Recipe, RecipeAccess, Category, Ingredient, Favorite, Review
 from app.core.logging import get_logger
 from app.api import auth, recipes, favorites, admin, upload, interactive, dictionaries, logs
+from sqlalchemy import text, inspect
 
 logger = get_logger()
 
