@@ -61,9 +61,9 @@ INSERT INTO ingredients (id, name, unit, is_allergen) VALUES
 
 -- 3. ПОЛЬЗОВАТЕЛИ
 INSERT INTO users (id, username, email, password_hash, avatar_url, allergens, role_id) VALUES 
-(1, 'test_user', 'test@example.com', 'hashed_password_1', '/static/uploads/avatar1.jpg', '{"gluten", "lactose"}', 2),
-(2, 'chef_anna', 'anna@example.com', 'hashed_password_2', '/static/uploads/avatar2.jpg', '{}', 2),
-(3, 'foodie_max', 'max@example.com', 'hashed_password_3', '/static/uploads/avatar3.jpg', '{"nuts"}', 2),
+(1, 'test_user', 'test@example.com', 'hashed_password_1', '/static/uploads/avatar_5_2f7dea474072463b85ca18be8db9729a.jpg', '{"gluten", "lactose"}', 2),
+(2, 'chef_anna', 'anna@example.com', 'hashed_password_2', '/static/uploads/avatar_2_0a4a12cb4db94096b6fbff130d4a1e5c.jpg', '{}', 2),
+(3, 'foodie_max', 'max@example.com', 'hashed_password_3', '/static/uploads/avatar_4_c57cd95a6ca44e23b5de77dac51d32c7.jpg', '{"nuts"}', 2),
 (4, 'admin', 'admin@example.com', 'hashed_password_4', NULL, '{}', 3); -- СРАЗУ ДАЕМ РОЛЬ АДМИНА (3)
 
 SELECT setval('users_id_seq', (SELECT MAX(id) FROM users));
