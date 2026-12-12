@@ -1,31 +1,53 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query, HTTPException, status
-from sqlalchemy.orm import Session
-from sqlalchemy import text
 from typing import List
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from sqlalchemy import func, text
+from sqlalchemy.orm import Session
 
-from app.db import get_db
-from app.models.recipe import Recipe, Favorite, Review, ShoppingListItem, RecipeIngredient
-from app.schemas.recipe import ReviewCreate, ReviewOut, RecipeOut, SearchByIngredientsRequest, ShoppingItemOut
-from app.core.security import get_current_user
-from app.models.user import User
+from app.core.security import get_current_user, get_current_user_optional
 from app.core.websocket_manager import manager
-
+from app.db import get_db
+from app.models.recipe import Favorite, Recipe, RecipeIngredient, Review, ShoppingListItem
+from app.models.user import User
+from app.schemas.recipe import (
+    RecipeOut,
+    ReviewCreate,
+    ReviewOut,
+    SearchByIngredientsRequest,
+    ShoppingItemOut,
+)
 
 router = APIRouter(tags=["interactive"])
 
 
 @router.post("/recipes/{recipe_id}/favorite", status_code=status.HTTP_201_CREATED)
-def add_favorite(recipe_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    fav = db.query(Favorite).filter(Favorite.user_id == current_user.id, Favorite.recipe_id == recipe_id).first()
+def add_favorite(
+    recipe_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    fav = (
+        db.query(Favorite)
+        .filter(Favorite.user_id == current_user.id, Favorite.recipe_id == recipe_id)
+        .first()
+    )
     if fav:
         return {"message": "Рецепт уже в избранном"}
     db.add(Favorite(user_id=current_user.id, recipe_id=recipe_id))
     db.commit()
     return {"message": "Рецепт добавлен в избранное"}
 
+
 @router.delete("/recipes/{recipe_id}/favorite")
-def remove_favorite(recipe_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
-    fav = db.query(Favorite).filter(Favorite.user_id == current_user.id, Favorite.recipe_id == recipe_id).first()
+def remove_favorite(
+    recipe_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    fav = (
+        db.query(Favorite)
+        .filter(Favorite.user_id == current_user.id, Favorite.recipe_id == recipe_id)
+        .first()
+    )
     if not fav:
         raise HTTPException(status_code=404, detail="Рецепт не найден в избранном")
     db.delete(fav)
@@ -34,70 +56,98 @@ def remove_favorite(recipe_id: int, db: Session = Depends(get_db), current_user:
 
 
 @router.post("/recipes/{recipe_id}/reviews", response_model=ReviewOut, status_code=status.HTTP_201_CREATED)
-def add_review(recipe_id: int, data: ReviewCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def add_review(
+    recipe_id: int,
+    data: ReviewCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         raise HTTPException(status_code=404, detail="Рецепт не найден")
-        
-    review = Review(recipe_id=recipe_id, user_id=current_user.id, rating=data.rating, comment=data.comment)
+
+    review = Review(
+        recipe_id=recipe_id,
+        user_id=current_user.id,
+        rating=data.rating,
+        comment=data.comment,
+    )
     db.add(review)
     db.commit()
     db.refresh(review)
     return review
 
+
 # --- Поиск по ингредиентам ("Что приготовить") ---
 @router.post("/recipes/search-by-ingredients", response_model=List[RecipeOut])
-def search_by_ingredients(payload: SearchByIngredientsRequest, db: Session = Depends(get_db)):
-    if not payload.ingredient_ids:
+def search_by_ingredients(
+    payload: SearchByIngredientsRequest,
+    match_all: bool = Query(False, description="True — должны присутствовать все ингредиенты, False — хотя бы один"),
+    db: Session = Depends(get_db),
+    current_user: User | None = Depends(get_current_user_optional),
+):
+    unique_ids = list(dict.fromkeys(payload.ingredient_ids))
+    if not unique_ids:
         return []
-    
-    # 1. Ищем рецепты, в которых есть все/любой из нужных ингредиентов
-    query = db.query(Recipe).join(RecipeIngredient).filter(
-        RecipeIngredient.ingredient_id.in_(payload.ingredient_ids)
+
+    query = (
+        db.query(Recipe)
+        .join(RecipeIngredient, RecipeIngredient.recipe_id == Recipe.id)
+        .filter(RecipeIngredient.ingredient_id.in_(unique_ids))
     )
-    
-    # 2. Если переданы аллергены, исключаем рецепты, где они встречаются
+
+    if current_user is None:
+        query = query.filter(Recipe.is_private == False)  # noqa: E712
+    elif current_user.role_id != 3:
+        query = query.filter((Recipe.is_private == False) | (Recipe.author_id == current_user.id))  # noqa: E712
+
     if payload.exclude_ingredient_ids:
-        # Подзапрос: получаем ID рецептов, которые содержат запрещенные ингредиенты
         excluded_recipes_subquery = db.query(RecipeIngredient.recipe_id).filter(
             RecipeIngredient.ingredient_id.in_(payload.exclude_ingredient_ids)
         )
-        # Отфильтровываем эти рецепты из общего поиска
         query = query.filter(Recipe.id.notin_(excluded_recipes_subquery))
-    
-    # 3. Группируем, чтобы избежать дубликатов при JOIN
-    matching_recipes = query.group_by(Recipe.id).all()
-    
-    return matching_recipes
+
+    query = query.group_by(Recipe.id)
+    if match_all:
+        query = query.having(func.count(func.distinct(RecipeIngredient.ingredient_id)) == len(unique_ids))
+
+    return query.all()
+
 
 # --- Список покупок ---
 @router.post("/shopping-list/add-recipe/{recipe_id}")
-def add_recipe_to_shopping_list(recipe_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def add_recipe_to_shopping_list(
+    recipe_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         raise HTTPException(status_code=404, detail="Рецепт не найден")
 
     for ring in recipe.ingredients:
-        db.add(ShoppingListItem(
-            user_id=current_user.id,
-            ingredient_name=ring.ingredient.name,
-            amount=ring.amount,
-            unit=ring.ingredient.unit
-        ))
+        db.add(
+            ShoppingListItem(
+                user_id=current_user.id,
+                ingredient_name=ring.ingredient.name,
+                amount=ring.amount,
+                unit=ring.ingredient.unit,
+            )
+        )
     db.commit()
     return {"message": "Ингредиенты добавлены в список покупок"}
+
 
 @router.get("/shopping-list", response_model=List[ShoppingItemOut])
 def get_shopping_list(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     return db.query(ShoppingListItem).filter(ShoppingListItem.user_id == current_user.id).all()
 
 
-
 @router.websocket("/ws/chat/{user_id}")
 async def websocket_chat_endpoint(
     websocket: WebSocket,
     user_id: int,
-    role: str = Query("user", description="Роль: user, moderator, admin")
+    role: str = Query("user", description="Роль: user, moderator, admin"),
 ):
     await manager.connect(websocket, user_id, role)
     try:
@@ -105,15 +155,15 @@ async def websocket_chat_endpoint(
             data = await websocket.receive_text()
 
             if data.startswith("!broadcast "):
-                announcement_text = data.replace("!broadcast ", "")
+                announcement_text = data.replace("!broadcast ", "", 1)
                 await manager.broadcast_announcement(user_id, announcement_text)
 
             elif data.startswith("!support "):
-                support_text = data.replace("!support ", "")
-                for uid, conn in manager.active_connections.items():
+                support_text = data.replace("!support ", "", 1)
+                for _, conn in manager.active_connections.items():
                     if conn["role"] in ["admin", "moderator"]:
                         await conn["socket"].send_text(f"[Техподдержка] Пользователь #{user_id}: {support_text}")
-                
+
                 await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
 
             else:
@@ -121,7 +171,6 @@ async def websocket_chat_endpoint(
 
     except WebSocketDisconnect:
         manager.disconnect(user_id)
-
 
 
 STATIC_RECIPE_TITLES = {
@@ -155,15 +204,17 @@ def get_recipe_comments(recipe_id: int, db: Session = Depends(get_db)):
         if not rev.comment:
             continue
         user = rev.user
-        result.append({
-            "id": rev.id,
-            "recipe_id": rev.recipe_id,
-            "user_id": rev.user_id,
-            "username": user.username if user else f"Пользователь #{rev.user_id}",
-            "avatar_url": user.avatar_url if user else None,
-            "comment": rev.comment,
-            "created_at": _format_dt(rev.created_at),
-        })
+        result.append(
+            {
+                "id": rev.id,
+                "recipe_id": rev.recipe_id,
+                "user_id": rev.user_id,
+                "username": user.username if user else f"Пользователь #{rev.user_id}",
+                "avatar_url": user.avatar_url if user else None,
+                "comment": rev.comment,
+                "created_at": _format_dt(rev.created_at),
+            }
+        )
     return result
 
 
@@ -172,7 +223,7 @@ async def recipe_chat_endpoint(
     websocket: WebSocket,
     recipe_id: int,
     user_id: int,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """
     WebSocket-комната для комментариев рецепта в реальном времени.
@@ -186,13 +237,13 @@ async def recipe_chat_endpoint(
             if not text_msg:
                 continue
 
-            # Проверяем, что отправитель — зарегистрированный пользователь
             user = db.query(User).filter(User.id == user_id).first() if user_id > 0 else None
             if not user or user.is_blocked:
-                await websocket.send_text('{"type": "error", "detail": "Оставлять комментарии могут только зарегистрированные пользователи."}')
+                await websocket.send_text(
+                    '{"type": "error", "detail": "Оставлять комментарии могут только зарегистрированные пользователи."}'
+                )
                 continue
 
-            # Если рецепты пока статичные и записи с таким id ещё нет в БД — создаём её для FK
             recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
             if not recipe:
                 recipe = Recipe(
@@ -205,7 +256,11 @@ async def recipe_chat_endpoint(
                 db.add(recipe)
                 db.commit()
                 try:
-                    db.execute(text("SELECT setval(pg_get_serial_sequence('recipes', 'id'), COALESCE((SELECT MAX(id) FROM recipes), 1))"))
+                    db.execute(
+                        text(
+                            "SELECT setval(pg_get_serial_sequence('recipes', 'id'), COALESCE((SELECT MAX(id) FROM recipes), 1))"
+                        )
+                    )
                     db.commit()
                 except Exception:
                     db.rollback()
@@ -220,16 +275,19 @@ async def recipe_chat_endpoint(
             db.commit()
             db.refresh(new_review)
 
-            await manager.broadcast_to_recipe(recipe_id, {
-                "type": "comment",
-                "id": new_review.id,
-                "recipe_id": recipe_id,
-                "user_id": user.id,
-                "username": user.username,
-                "avatar_url": user.avatar_url,
-                "comment": new_review.comment,
-                "created_at": _format_dt(new_review.created_at),
-            })
+            await manager.broadcast_to_recipe(
+                recipe_id,
+                {
+                    "type": "comment",
+                    "id": new_review.id,
+                    "recipe_id": recipe_id,
+                    "user_id": user.id,
+                    "username": user.username,
+                    "avatar_url": user.avatar_url,
+                    "comment": new_review.comment,
+                    "created_at": _format_dt(new_review.created_at),
+                },
+            )
 
     except WebSocketDisconnect:
         manager.disconnect_from_recipe(recipe_id, websocket)

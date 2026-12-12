@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from jose import jwt, JWTError
 import bcrypt
@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.db import get_db
 from app.models.user import User
+
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 # Необязательная авторизация: без токена не падает с 401, а отдаёт None
