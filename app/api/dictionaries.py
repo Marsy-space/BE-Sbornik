@@ -1,9 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
+from sqlalchemy import func
 from typing import List
 
 from app.db import get_db
-from app.models.recipe import Category, Ingredient
+from app.models.recipe import Recipe, Category, Ingredient
 from app.schemas.recipe import CategoryOut, IngredientOut, IngredientCreate, IngredientBase
 from app.core.security import get_current_user, get_current_admin
 from app.models.user import User
@@ -13,7 +14,15 @@ router = APIRouter(tags=["dictionaries"])
 # Категории
 @router.get("/categories", response_model=List[CategoryOut])
 def get_categories(db: Session = Depends(get_db)):
-    return db.query(Category).all()
+    # Считаем количество рецептов в каждой категории и сортируем по убыванию
+    categories = (
+        db.query(Category)
+        .outerjoin(Recipe, Recipe.category_id == Category.id)
+        .group_by(Category.id)
+        .order_by(func.count(Recipe.id).desc())
+        .all()
+    )
+    return categories
 
 @router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 def create_category(
