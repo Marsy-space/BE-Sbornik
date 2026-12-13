@@ -47,3 +47,11 @@ class Token(BaseModel):
 
 class EmailUpdate(BaseModel):
     new_email: EmailStr
+
+
+class UserPublicOut(BaseModel):
+    id: int
+    username: str
+    avatar_url: Optional[str] = None
+
+    model_config = ConfigDict(from_attributes=True)

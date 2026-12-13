@@ -120,3 +120,19 @@ class ShoppingItemOut(BaseModel):
     is_bought: bool
     class Config:
         from_attributes = True
+
+
+
+class RecipeAccessGrantRequest(BaseModel):
+    emails: List[str]
+
+
+class RecipeAccessOut(BaseModel):
+    user_id: int
+    email: str
+    username: str
+    avatar_url: Optional[str] = None
+    granted_at: datetime
+
+    class Config:
+        from_attributes = True

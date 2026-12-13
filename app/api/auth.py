@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.db import get_db
-from app.schemas.user import UserCreate, UserLogin, UserOut, Token, EmailUpdate, ProfileUpdate
+from app.schemas.user import UserCreate, UserLogin, UserOut, Token, UserPublicOut, EmailUpdate, ProfileUpdate
 from app.crud import user as crud_user
 from app.core.security import verify_password, create_access_token, get_current_user
 from app.core.email import send_verification_email
@@ -110,3 +110,10 @@ def upload_avatar(
     db.commit()
     
     return {"avatar_url": current_user.avatar_url}
+
+@router.get("/users/{user_id}/public", response_model=UserPublicOut)
+def get_public_user_profile(user_id: int, db: Session = Depends(get_db)):
+    user = crud_user.get_user(db, user_id)
+    if not user or user.is_blocked:
+        raise HTTPException(status_code=404, detail="Пользователь не найден")
+    return user
