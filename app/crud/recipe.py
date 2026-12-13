@@ -1,12 +1,13 @@
+from datetime import datetime
 from typing import List, Optional
-from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.logging import get_logger
 from app.models.recipe import Favorite, Ingredient, Recipe, RecipeIngredient, Step
 from app.models.recipe_access import RecipeAccess
+from app.models.user import User
 from app.schemas.recipe import RecipeCreate, RecipeUpdate
-from sqlalchemy.orm import joinedload
 
 logger = get_logger()
 
@@ -14,18 +15,29 @@ ALLERGEN_KEYWORDS = {
     "gluten": ["мук", "пшениц", "хлеб", "манк", "макарон", "паста", "овсян", "ржан", "ячмен", "булгур", "кускус"],
     "lactose": ["молок", "сливк", "сливочн", "сметан", "сыр", "творог", "кефир", "йогурт", "ряженк"],
     "nuts": ["орех", "миндал", "фундук", "арахис", "кешью", "фисташк", "пекан"],
-    "eggs": ["яйц", "яичн"],
+    "eggs": ["яйц", "яичн", "яйцо"],
 }
 
 
-def get_allergen_ingredient_ids(db: Session, allergens: List[str]) -> List[int]:
+def _text_contains(db: Session, column, needle: str):
+    if db.get_bind().dialect.name == "sqlite":
+        return func.py_lower(column).like(f"%{needle}%")
+    return column.ilike(f"%{needle}%")
+
+
+def get_allergen_ingredient_ids(
+    db: Session,
+    allergens: List[str],
+    exclude_flagged: bool = False,
+) -> List[int]:
     keywords = [k for a in allergens for k in ALLERGEN_KEYWORDS.get(a, [])]
-    if not keywords:
+    if not keywords and not exclude_flagged:
         return []
     return [
         ing.id
         for ing in db.query(Ingredient).all()
-        if any(k in ing.name.lower() for k in keywords)
+        if (exclude_flagged and ing.is_allergen)
+        or (keywords and any(k in ing.name.lower() for k in keywords))
     ]
 
 
@@ -81,6 +93,8 @@ def get_recipe(db: Session, recipe_id: int) -> Recipe | None:
     return (
         db.query(Recipe)
         .options(
+            joinedload(Recipe.author),
+            joinedload(Recipe.category),
             joinedload(Recipe.ingredients).joinedload(RecipeIngredient.ingredient),
             joinedload(Recipe.steps),
         )
@@ -89,20 +103,43 @@ def get_recipe(db: Session, recipe_id: int) -> Recipe | None:
     )
 
 
-
-
 def list_recipes(
     db: Session,
     skip: int = 0,
     limit: int = 100,
     category_ids: Optional[List[int]] = None,
+    author_id: Optional[int] = None,
+    author_name: Optional[str] = None,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
     min_cooking_time: Optional[int] = None,
     max_cooking_time: Optional[int] = None,
     search: Optional[str] = None,
     exclude_allergens: Optional[List[str]] = None,
+    exclude_is_allergen: bool = False,
     sort: str = "popular",
+    current_user_id: Optional[int] = None,
 ) -> list[Recipe]:
-    query = db.query(Recipe).filter(Recipe.is_private == False)  # noqa: E712
+    query = db.query(Recipe).options(
+        joinedload(Recipe.author),
+        joinedload(Recipe.category),
+    )
+
+    if author_id is not None:
+        query = query.filter(Recipe.author_id == author_id)
+        if not current_user_id or current_user_id != author_id:
+            query = query.filter(Recipe.is_private == False)  # noqa: E712
+    else:
+        query = query.filter(Recipe.is_private == False)  # noqa: E712
+
+    if author_name and author_name.strip():
+        needle_author = author_name.strip().lower()
+        query = query.join(Recipe.author).filter(_text_contains(db, User.username, needle_author))
+
+    if date_from is not None:
+        query = query.filter(Recipe.created_at >= date_from)
+    if date_to is not None:
+        query = query.filter(Recipe.created_at <= date_to)
 
     if category_ids:
         query = query.filter(Recipe.category_id.in_(category_ids))
@@ -110,22 +147,56 @@ def list_recipes(
         query = query.filter(Recipe.cooking_time >= min_cooking_time)
     if max_cooking_time is not None:
         query = query.filter(Recipe.cooking_time <= max_cooking_time)
+
     if search:
-        search_lower = search.strip().lower()
+        search_clean = search.strip()
+        search_lower = search_clean.lower()
         if search_lower:
-            if db.get_bind().dialect.name == "sqlite":
-                query = query.filter(func.py_lower(Recipe.title).like(f"%{search_lower}%"))
+            search_conditions = [
+                _text_contains(db, Recipe.title, search_lower),
+                _text_contains(db, Recipe.description, search_lower),
+                Recipe.ingredients.any(
+                    RecipeIngredient.ingredient.has(_text_contains(db, Ingredient.name, search_lower))
+                ),
+                Recipe.steps.any(_text_contains(db, Step.description, search_lower)),
+            ]
+
+            # Если введено чистое число (например "30") — ищем по времени приготовления (и калориям)
+            if search_clean.isdigit():
+                num_val = int(search_clean)
+                search_conditions.append(Recipe.cooking_time == num_val)
+                search_conditions.append(Recipe.calories == num_val)
             else:
-                query = query.filter(Recipe.title.ilike(f"%{search_lower}%"))
-    if exclude_allergens:
-        bad_ids = get_allergen_ingredient_ids(db, exclude_allergens)
+                # Поддержка запросов вида "30 мин", "30 минут" и "250 ккал", "250 кал"
+                import re
+
+                m_time = re.fullmatch(r"(\d+)\s*(мин|минуты|минут)", search_lower)
+                if m_time:
+                    search_conditions.append(Recipe.cooking_time == int(m_time.group(1)))
+
+                m_cal = re.fullmatch(r"(\d+)\s*(ккал|кал|калории|калорий)", search_lower)
+                if m_cal:
+                    search_conditions.append(Recipe.calories == int(m_cal.group(1)))
+
+            query = query.filter(or_(*search_conditions))
+            
+    if exclude_allergens or exclude_is_allergen:
+        bad_ids = get_allergen_ingredient_ids(
+            db,
+            exclude_allergens or [],
+            exclude_flagged=exclude_is_allergen,
+        )
         if bad_ids:
             query = query.filter(~Recipe.ingredients.any(RecipeIngredient.ingredient_id.in_(bad_ids)))
 
     if sort == "time":
         query = query.order_by(Recipe.cooking_time.asc(), Recipe.id.desc())
-    elif sort == "new":
+    elif sort in ("new", "date_desc"):
         query = query.order_by(Recipe.created_at.desc(), Recipe.id.desc())
+    elif sort == "date_asc":
+        query = query.order_by(Recipe.created_at.asc(), Recipe.id.asc())
+    elif sort == "title":
+        query = query.order_by(Recipe.title.asc(), Recipe.id.desc())
     else:
         fav_count = (
             db.query(Favorite.recipe_id.label("recipe_id"), func.count().label("cnt"))
@@ -137,7 +208,7 @@ def list_recipes(
             .order_by(func.coalesce(fav_count.c.cnt, 0).desc(), Recipe.id.desc())
         )
 
-    return query.offset(skip).limit(limit).all()
+    return query.distinct().offset(skip).limit(limit).all()
 
 
 def update_recipe(
@@ -217,4 +288,4 @@ def can_view_recipe(db: Session, recipe: Recipe, user_id: int | None, role_id: i
         .filter(RecipeAccess.recipe_id == recipe.id, RecipeAccess.user_id == user_id)
         .first()
     )
-    return access is not None
+    return access is not None[cite: 13, 14, 15, 17, 18]

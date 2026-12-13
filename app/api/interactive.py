@@ -155,7 +155,7 @@ async def websocket_chat_endpoint(
                 support_text = data.replace("!support ", "", 1)
                 for _, conn in manager.active_connections.items():
                     if conn["role"] in ["admin", "moderator"]:
-                support_text = data.replace("!support ", "")
+                        support_text = data.replace("!support ", "")
                 for uid, conn in manager.active_connections.items():
                     if uid != user_id and conn["role"] in ["admin", "moderator"]:
                         await conn["socket"].send_text(f"[Техподдержка] Пользователь #{user_id}: {support_text}")
