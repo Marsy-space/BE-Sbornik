@@ -12,7 +12,28 @@ logger = get_logger()
 
 Base.metadata.create_all(bind=engine)
 
+inspector = inspect(engine)
+with engine.begin() as conn:
+    # Проверка users.allergens
+    if inspector.has_table("users"):
+        user_cols = {c["name"] for c in inspector.get_columns("users")}
+        if "allergens" not in user_cols:
+            conn.execute(text("ALTER TABLE users ADD COLUMN allergens VARCHAR(255) DEFAULT ''"))
+            
+    # Проверка ingredients.is_allergen
+    if inspector.has_table("ingredients"):
+        ing_cols = {c["name"] for c in inspector.get_columns("ingredients")}
+        if "is_allergen" not in ing_cols:
+            conn.execute(text("ALTER TABLE ingredients ADD COLUMN is_allergen BOOLEAN NOT NULL DEFAULT FALSE"))
+            
+    # Проверка categories.image_url (ДОБАВЛЕНО ИСПРАВЛЕНИЕ)
+    if inspector.has_table("categories"):
+        cat_cols = {c["name"] for c in inspector.get_columns("categories")}
+        if "image_url" not in cat_cols:
+            conn.execute(text("ALTER TABLE categories ADD COLUMN image_url VARCHAR(500)"))
 
+
+# 3. Заполнение базовых справочников
 def seed_roles():
     db = SessionLocal()
     try:
@@ -27,13 +48,12 @@ def seed_roles():
     finally:
         db.close()
 
-
 seed_roles()
-
 
 def seed_dictionaries():
     db = SessionLocal()
     try:
+        # Проверка категорий
         if db.query(Category).count() == 0:
             db.add_all([
                 Category(name="Завтраки", description="Быстрые и сытные блюда для начала дня"),
@@ -41,6 +61,7 @@ def seed_dictionaries():
                 Category(name="Салаты", description="Холодные закуски"),
                 Category(name="Десерты", description="Сладкое"),
             ])
+        # Проверка ингредиентов
         if db.query(Ingredient).count() == 0:
             db.add_all([
                 Ingredient(name="Картофель", unit="гр", is_allergen=False),
@@ -57,9 +78,9 @@ def seed_dictionaries():
     finally:
         db.close()
 
-
 seed_dictionaries()
 
+# 4. Создание приложения и подключение роутеров
 app = FastAPI(
     title="Сборник рецептов API",
     description="Backend-сервис для платформы рецептов",

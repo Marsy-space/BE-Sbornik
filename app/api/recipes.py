@@ -1,16 +1,17 @@
 from datetime import datetime
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import event
-from sqlalchemy.orm import Session
+from sqlalchemy import event, func
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.security import get_current_user, get_current_user_optional
-from app.crud import recipe as crud_recipe
+from app.crud import recipe as crud_recipe, recipe_access as crud_access
+from app.models.recipe_access import RecipeAccess
 from app.db import engine, get_db
 from app.models.recipe import Favorite, Recipe, RecipeIngredient, Step
 from app.models.user import User
 from app.recipe_data import STATIC_RECIPES
-from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate
+from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate, RecipeAccessGrantRequest, RecipeAccessOut
 
 RECIPE_NOT_FOUND = "Рецепт не найден"
 
@@ -76,6 +77,25 @@ def get_recipes(
     )
     return _mark_favorites(db, recipes, current_user)
 
+@router.get("/shared-with-me", response_model=List[RecipeOut])
+def get_shared_with_me(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Приватные рецепты, к которым текущему пользователю открыли доступ по email"""
+    recipes = (
+        db.query(Recipe)
+        .join(RecipeAccess, RecipeAccess.recipe_id == Recipe.id)
+        .options(joinedload(Recipe.author), joinedload(Recipe.category))
+        .filter(
+            RecipeAccess.user_id == current_user.id,
+            Recipe.is_private == True,  # noqa: E712
+            Recipe.author_id != current_user.id,
+        )
+        .order_by(RecipeAccess.granted_at.desc())
+        .all()
+    )
+    return _mark_favorites(db, recipes, current_user)
 
 @router.get("/{recipe_id}", response_model=RecipeOut)
 def get_recipe(
@@ -102,7 +122,15 @@ def create_recipe(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    return crud_recipe.create_recipe(db, data, author_id=current_user.id)
+    created = crud_recipe.create_recipe(db, data, author_id=current_user.id)
+    if not data.is_private:
+        private_data = (
+            data.model_copy(update={"is_private": True})
+            if hasattr(data, "model_copy")
+            else data.copy(update={"is_private": True})
+        )
+        crud_recipe.create_recipe(db, private_data, author_id=current_user.id)
+    return created
 
 
 @router.post("/{recipe_id}/copy", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
@@ -197,3 +225,85 @@ def get_recipe_details(recipe_id: int):
     if not recipe:
         raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
     return recipe[cite: 14]
+
+@router.get("/{recipe_id}/access", response_model=List[RecipeAccessOut])
+def get_recipe_access_list(
+    recipe_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    recipe = crud_recipe.get_recipe(db, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+    if recipe.author_id != current_user.id and current_user.role_id != 3:
+        raise HTTPException(status_code=403, detail="Нет прав для просмотра списка доступа")
+
+    rows = (
+        db.query(RecipeAccess)
+        .options(joinedload(RecipeAccess.user))
+        .filter(RecipeAccess.recipe_id == recipe_id)
+        .all()
+    )
+    return [
+        RecipeAccessOut(
+            user_id=row.user.id,
+            email=row.user.email,
+            username=row.user.username,
+            avatar_url=row.user.avatar_url,
+            granted_at=row.granted_at,
+        )
+        for row in rows
+        if row.user
+    ]
+
+
+@router.post("/{recipe_id}/access")
+def grant_recipe_access(
+    recipe_id: int,
+    payload: RecipeAccessGrantRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Открыть доступ к приватному рецепту одному пользователю или группе по списку email"""
+    recipe = crud_recipe.get_recipe(db, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+    if recipe.author_id != current_user.id and current_user.role_id != 3:
+        raise HTTPException(status_code=403, detail="Вы не можете управлять доступом к чужому рецепту")
+    if not recipe.is_private:
+        raise HTTPException(status_code=400, detail="Рецепт публичный — он уже доступен всем")
+
+    granted = []
+    not_found = []
+
+    for raw_email in payload.emails:
+        email_clean = raw_email.strip().lower()
+        if not email_clean:
+            continue
+        target = db.query(User).filter(func.lower(User.email) == email_clean).first()
+        if not target:
+            not_found.append(raw_email.strip())
+            continue
+        if target.id == recipe.author_id:
+            continue
+        acc = crud_access.grant_access(db, recipe_id, recipe.author_id, target.id)
+        if acc:
+            granted.append(target.email)
+
+    return {"granted": granted, "not_found": not_found}
+
+
+@router.delete("/{recipe_id}/access/{target_user_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_recipe_access(
+    recipe_id: int,
+    target_user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    recipe = crud_recipe.get_recipe(db, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+    if recipe.author_id != current_user.id and current_user.role_id != 3:
+        raise HTTPException(status_code=403, detail="Нет прав для изменения доступа")
+
+    crud_access.revoke_access(db, recipe_id, recipe.author_id, target_user_id)
