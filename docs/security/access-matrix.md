@@ -8,33 +8,47 @@
 * **Guest** — неавторизованный пользователь (без токена).
 * **User (свой)** — авторизованный пользователь, обращающийся к своему объекту.
 * **User (чужой)** — авторизованный пользователь, обращающийся к объекту другого пользователя.
-* **Admin** — пользователь с ролью администратора (role_id = 3).
-* **Да** — доступ разрешен.
-* **Нет** — доступ запрещен (ожидается 401 или 403).
-* **Только свои** — доступ разрешен только к объектам, принадлежащим текущему пользователю (иначе 403 или 404).
+* **Admin** — пользователь с ролью администратора (`role_id = 3`).
+* **Да** — доступ разрешён.
+* **Нет** — доступ запрещён (ожидается `401` или `403`).
+* **Только свои / приглашённые** — доступ разрешён автору, администратору или пользователю из `recipe_access`.
 
-| Операция (эндпоинт) | Метод | Guest | User (свой) | User (чужой) | Admin | Тест |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `/auth/register` | POST | Да | Да | Да | Да | `test_register` |
-| `/auth/login` | POST | Да | Да | Да | Да | `test_login` |
-| `/auth/me` | GET | Нет (401) | Да | Да | Да | `test_me_unauthorized`, `test_me_authorized` |
-| `/recipes/` | GET | Да | Да | Да | Да | `test_get_recipes_public` |
-| `/recipes/` | POST | Нет (401) | Да | Да | Да | `test_create_recipe_unauthorized` |
-| `/recipes/{id}` | GET | Нет (401) | Да | Да | Да | `test_get_recipe_unauthorized` |
-| `/recipes/{id}` | PUT | Нет (401) | Да | **Нет (403/404)** | Да | `test_update_foreign_recipe_forbidden` |
-| `/recipes/{id}` | DELETE | Нет (401) | Да | **Нет (403/404)** | Да | `test_delete_foreign_recipe_forbidden` |
-| `/favorites/` | GET | Нет (401) | Да | Только свои | Да | `test_get_my_favorites` |
-| `/favorites/{id}` | POST | Нет (401) | Да | Да | Да | `test_add_favorite` |
-| `/favorites/{id}` | DELETE | Нет (401) | Да | Только свои | Да | `test_remove_favorite` |
-| `/admin/users` | GET | Нет (401) | Нет (403) | Нет (403) | Да | `test_admin_get_users_forbidden` |
-| `/admin/users/{id}/block` | PATCH | Нет (401) | Нет (403) | Нет (403) | Да | `test_admin_block_user_forbidden` |
-| `/admin/stats` | GET | Нет (401) | Нет (403) | Нет (403) | Да | `test_admin_stats_forbidden` |
-| `/upload/image` | POST | Нет (401) | Да | Да | Да | `test_upload_image_unauthorized` |
-| `/recipes/{id}/reviews` | POST | Нет (401) | Да | Да | Да | `test_add_review` |
-| `/recipes/search-by-ingredients` | POST | Да | Да | Да | Да | `test_search_by_ingredients_public` |
-| `/shopping-list` | GET | Нет (401) | Да | Только свои | Да | `test_get_shopping_list` |
-| `/shopping-list/add-recipe/{id}` | POST | Нет (401) | Да | Да | Да | `test_add_to_shopping_list` |
-| `/categories` | GET | Да | Да | Да | Да | `test_get_categories_public` |
-| `/categories` | POST | Нет (401) | Нет (403) | Нет (403) | Да | `test_create_category_forbidden` |
-| `/ingredients` | GET | Да | Да | Да | Да | `test_get_ingredients_public` |
-| `/ingredients` | POST | Нет (401) | Нет (403) | Нет (403) | Да | `test_create_ingredient_forbidden` |
+| Операция (эндпоинт) | Метод | Guest | User (свой) | User (чужой) | Admin |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `/auth/register` | POST | Да | Да | Да | Да |
+| `/auth/login` | POST | Да | Да | Да | Да |
+| `/auth/verify-email` | GET | Да | Да | Да | Да |
+| `/auth/me` | GET | Нет (401) | Да | Только свои | Да |
+| `/auth/me` | PATCH | Нет (401) | Да | Только свои | Да |
+| `/auth/me/email` | PATCH | Нет (401) | Да | Только свои | Да |
+| `/auth/me/avatar` | POST | Нет (401) | Да | Только свои | Да |
+| `/auth/users/{user_id}/public` | GET | Да | Да | Да | Да |
+| `/recipes/` | GET | Да (только публичные) | Да | Да (публичные) | Да |
+| `/recipes/` | POST | Нет (401) | Да | Да | Да |
+| `/recipes/shared-with-me` | GET | Нет (401) | Да | Только свои | Да |
+| `/recipes/{id}` (публичный) | GET | Да | Да | Да | Да |
+| `/recipes/{id}` (приватный) | GET | Нет (403) | Да | Только с `RecipeAccess` (иначе 403) | Да |
+| `/recipes/{id}` | PUT | Нет (401) | Да | Нет (403) | Да |
+| `/recipes/{id}` | DELETE | Нет (401) | Да | Нет (403) | Да |
+| `/recipes/{id}/copy` | POST | Нет (401) | Да | Да (для доступных) | Да |
+| `/recipes/{id}/access` | GET | Нет (401) | Да | Нет (403) | Да |
+| `/recipes/{id}/access` | POST | Нет (401) | Да | Нет (403) | Да |
+| `/recipes/{id}/access/{target_id}` | DELETE | Нет (401) | Да | Нет (403) | Да |
+| `/recipes/{id}/comments` | GET | Да (если публичный) | Да | Да (если публичный) | Да |
+| `/recipes/{id}/reviews` | POST | Нет (401) | Да (если публичный) | Да (если публичный) | Да |
+| `/recipes/search-by-ingredients` | POST | Да | Да | Да | Да |
+| `/favorites/` | GET | Нет (401) | Да | Только свои | Да |
+| `/favorites/{id}` | POST / DELETE | Нет (401) | Да | Только свои | Да |
+| `/shopping-list` | GET | Нет (401) | Да | Только свои | Да |
+| `/shopping-list/add-recipe/{id}` | POST | Нет (401) | Да | Да | Да |
+| `/categories` | GET | Да | Да | Да | Да |
+| `/categories` | POST | Нет (401) | Нет (403) | Нет (403) | Да |
+| `/ingredients` | GET | Да | Да | Да | Да |
+| `/ingredients` | POST | Нет (401) | Да | Да | Да |
+| `/upload/image` | POST | Нет (401) | Да | Да | Да |
+| `/admin/users` | GET | Нет (401) | Нет (403) | Нет (403) | Да |
+| `/admin/users/{id}/block` | PATCH | Нет (401) | Нет (403) | Нет (403) | Да |
+| `/admin/stats` | GET | Нет (401) | Нет (403) | Нет (403) | Да |
+| `/logs/client` | POST | Да | Да | Да | Да |
+| `/ws/chat/{user_id}` (`!broadcast`) | WS | Нет (роль `user`) | Нет (роль `user`) | Нет (роль `user`) | Да (по JWT) |
+| `/ws/recipe/{id}/chat/{user_id}` | WS | Чтение (публичные) | Чтение + запись (по JWT) | Чтение + запись (по JWT) | Да |
