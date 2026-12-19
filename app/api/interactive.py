@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
@@ -15,6 +15,7 @@ from app.schemas.recipe import (
     SearchByIngredientsRequest,
     ShoppingItemOut,
 )
+from app.crud import recipe as crud_recipe
 
 router = APIRouter(tags=["interactive"])
 
@@ -141,24 +142,35 @@ async def websocket_chat_endpoint(
     websocket: WebSocket,
     user_id: int,
     role: str = Query("user", description="Роль: user, moderator, admin"),
+    token: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
 ):
-    await manager.connect(websocket, user_id, role)
+    auth_user = get_current_user_optional(token=token, db=db) if token else None
+
+    if auth_user:
+        effective_user_id = auth_user.id
+        effective_role = "admin" if auth_user.role_id == 3 else "user"
+    else:
+        # Гость не может выдать себя за админа/модератора через URL
+        effective_user_id = user_id
+        effective_role = "user"
+
+    await manager.connect(websocket, effective_user_id, effective_role)
     try:
         while True:
             data = await websocket.receive_text()
 
             if data.startswith("!broadcast "):
-                announcement_text = data.replace("!broadcast ", "", 1)
-                await manager.broadcast_announcement(user_id, announcement_text)
+                announcement_text = data.replace("!broadcast ", "")
+                await manager.broadcast_announcement(effective_user_id, announcement_text)
 
             elif data.startswith("!support "):
-                support_text = data.replace("!support ", "", 1)
-                for _, conn in manager.active_connections.items():
-                    if conn["role"] in ["admin", "moderator"]:
-                        support_text = data.replace("!support ", "")
+                support_text = data.replace("!support ", "")
                 for uid, conn in manager.active_connections.items():
-                    if uid != user_id and conn["role"] in ["admin", "moderator"]:
-                        await conn["socket"].send_text(f"[Техподдержка] Пользователь #{user_id}: {support_text}")
+                    if uid != effective_user_id and conn["role"] in ["admin", "moderator"]:
+                        await conn["socket"].send_text(
+                            f"[Техподдержка] Пользователь #{effective_user_id}: {support_text}"
+                        )
 
                 await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
 
@@ -166,7 +178,7 @@ async def websocket_chat_endpoint(
                 await websocket.send_text(f"Сервер получил: {data}")
 
     except WebSocketDisconnect:
-        manager.disconnect(user_id)
+        manager.disconnect(effective_user_id)
 
 
 STATIC_RECIPE_TITLES = {
@@ -223,12 +235,23 @@ async def recipe_chat_endpoint(
     websocket: WebSocket,
     recipe_id: int,
     user_id: int,
+    token: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     """
-    WebSocket-комната для комментариев рецепта в реальном времени.
-    Читать могут все (гость подключается с user_id=0), писать — только зарегистрированные.
+    WebSocket-комната для комментариев рецепта.
+    Читать могут только те, у кого есть доступ к рецепту; писать — только авторизованные по JWT.
     """
+    auth_user = get_current_user_optional(token=token, db=db) if token else None
+    existing_recipe = crud_recipe.get_recipe(db, recipe_id)
+
+    if existing_recipe:
+        uid = auth_user.id if auth_user else None
+        rid = auth_user.role_id if auth_user else None
+        if not crud_recipe.can_view_recipe(db, existing_recipe, user_id=uid, role_id=rid) or existing_recipe.is_private:
+            await websocket.close(code=1008)
+            return
+
     await manager.connect_to_recipe(websocket, recipe_id)
     try:
         while True:
@@ -237,8 +260,8 @@ async def recipe_chat_endpoint(
             if not text_msg:
                 continue
 
-            user = db.query(User).filter(User.id == user_id).first() if user_id > 0 else None
-            if not user or user.is_blocked:
+            # Писать комментарии можно только с валидным JWT-токеном
+            if not auth_user or auth_user.is_blocked:
                 await websocket.send_text(
                     '{"type": "error", "detail": "Оставлять комментарии могут только зарегистрированные пользователи."}'
                 )
@@ -246,7 +269,9 @@ async def recipe_chat_endpoint(
 
             recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
             if recipe and recipe.is_private:
-                await websocket.send_text('{"type": "error", "detail": "Комментарии отключены для приватных рецептов."}')
+                await websocket.send_text(
+                    '{"type": "error", "detail": "Комментарии отключены для приватных рецептов."}'
+                )
                 continue
 
             if not recipe:
@@ -255,7 +280,7 @@ async def recipe_chat_endpoint(
                     title=STATIC_RECIPE_TITLES.get(recipe_id, f"Рецепт #{recipe_id}"),
                     cooking_time=30,
                     servings=2,
-                    author_id=user.id,
+                    author_id=auth_user.id,
                 )
                 db.add(recipe)
                 db.commit()
@@ -271,7 +296,7 @@ async def recipe_chat_endpoint(
 
             new_review = Review(
                 recipe_id=recipe_id,
-                user_id=user.id,
+                user_id=auth_user.id,
                 rating=5,
                 comment=text_msg,
             )
@@ -279,19 +304,16 @@ async def recipe_chat_endpoint(
             db.commit()
             db.refresh(new_review)
 
-            await manager.broadcast_to_recipe(
-                recipe_id,
-                {
-                    "type": "comment",
-                    "id": new_review.id,
-                    "recipe_id": recipe_id,
-                    "user_id": user.id,
-                    "username": user.username,
-                    "avatar_url": user.avatar_url,
-                    "comment": new_review.comment,
-                    "created_at": _format_dt(new_review.created_at),
-                },
-            )
+            await manager.broadcast_to_recipe(recipe_id, {
+                "type": "comment",
+                "id": new_review.id,
+                "recipe_id": recipe_id,
+                "user_id": auth_user.id,
+                "username": auth_user.username,
+                "avatar_url": auth_user.avatar_url,
+                "comment": new_review.comment,
+                "created_at": _format_dt(new_review.created_at),
+            })
 
     except WebSocketDisconnect:
         manager.disconnect_from_recipe(recipe_id, websocket)

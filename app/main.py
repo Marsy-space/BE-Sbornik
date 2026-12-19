@@ -7,6 +7,7 @@ from app.models import User, Role, Recipe, RecipeAccess, Category, Ingredient, F
 from app.core.logging import get_logger
 from app.api import auth, recipes, favorites, admin, upload, interactive, dictionaries, logs
 from sqlalchemy import text, inspect
+import os
 
 logger = get_logger()
 
@@ -19,13 +20,13 @@ with engine.begin() as conn:
         user_cols = {c["name"] for c in inspector.get_columns("users")}
         if "allergens" not in user_cols:
             conn.execute(text("ALTER TABLE users ADD COLUMN allergens VARCHAR(255) DEFAULT ''"))
-            
+
     # Проверка ingredients.is_allergen
     if inspector.has_table("ingredients"):
         ing_cols = {c["name"] for c in inspector.get_columns("ingredients")}
         if "is_allergen" not in ing_cols:
             conn.execute(text("ALTER TABLE ingredients ADD COLUMN is_allergen BOOLEAN NOT NULL DEFAULT FALSE"))
-            
+
     # Проверка categories.image_url (ДОБАВЛЕНО ИСПРАВЛЕНИЕ)
     if inspector.has_table("categories"):
         cat_cols = {c["name"] for c in inspector.get_columns("categories")}
@@ -87,14 +88,19 @@ app = FastAPI(
     version="1.0.0",
 )
 
+cors_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173",
+).split(",")
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[o.strip() for o in cors_origins if o.strip()],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
+os.makedirs("static", exist_ok=True)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
 app.include_router(auth.router)

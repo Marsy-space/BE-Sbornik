@@ -21,7 +21,12 @@ def upload_image(
     file_name = f"{uuid.uuid4().hex}{ext}"
     file_path = os.path.join(UPLOAD_DIR, file_name)
 
+    MAX_FILE_SIZE = 5 * 1024 * 1024  # 5 МБ
+    content = file.file.read(MAX_FILE_SIZE + 1)
+    if len(content) > MAX_FILE_SIZE:
+        raise HTTPException(status_code=413, detail="Размер файла не должен превышать 5 МБ")
+
     with open(file_path, "wb") as buffer:
-        buffer.write(file.file.read())
+        buffer.write(content)
 
     return {"url": f"/static/uploads/{file_name}"}
