@@ -12,6 +12,7 @@ from app.crud import user as crud_user
 from app.core.security import verify_password, create_access_token, get_current_user, hash_password
 from app.core.email import send_verification_email, send_password_reset_email
 from app.models.user import User
+from app.core.files import delete_upload_if_unused
 from typing import Annotated
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -71,29 +72,29 @@ def delete_me(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Удаление собственного аккаунта и всех связанных данных навсегда"""
     user_id = current_user.id
     avatar_url = current_user.avatar_url
+
+    user_recipes = db.query(Recipe).filter(Recipe.author_id == user_id).all()
+    image_urls = {r.image_url for r in user_recipes if r.image_url}
+    for r in user_recipes:
+        for st in r.steps:
+            if st.image_url:
+                image_urls.add(st.image_url)
 
     db.query(RecipeAccess).filter(RecipeAccess.user_id == user_id).delete(synchronize_session=False)
     db.query(Favorite).filter(Favorite.user_id == user_id).delete(synchronize_session=False)
     db.query(Review).filter(Review.user_id == user_id).delete(synchronize_session=False)
     db.query(ShoppingListItem).filter(ShoppingListItem.user_id == user_id).delete(synchronize_session=False)
 
-    user_recipes = db.query(Recipe).filter(Recipe.author_id == user_id).all()
     for r in user_recipes:
         db.delete(r)
 
     db.flush()
     crud_user.delete_user(db, user_id)
 
-    if avatar_url and avatar_url.startswith("/static/uploads/"):
-        file_path = avatar_url.lstrip("/")
-        try:
-            if os.path.exists(file_path):
-                os.remove(file_path)
-        except OSError:
-            pass
+    for url in image_urls | ({avatar_url} if avatar_url else set()):
+        delete_upload_if_unused(db, url)
 
 @router.patch("/me/email")
 def update_email(data: EmailUpdate, db: Session = Depends(get_db), current_user: Annotated[User, Depends(get_current_user)] = None):
@@ -142,9 +143,17 @@ def upload_avatar(
 
     with open(file_path, "wb") as buffer:
         buffer.write(content)
+
+    old_avatar_url = current_user.avatar_url
+
+    with open(file_path, "wb") as buffer:
+        buffer.write(content)
     
     current_user.avatar_url = f"/static/uploads/{file_name}"
     db.commit()
+
+    if old_avatar_url and old_avatar_url != current_user.avatar_url:
+        delete_upload_if_unused(db, old_avatar_url)
     
     return {"avatar_url": current_user.avatar_url}
 
