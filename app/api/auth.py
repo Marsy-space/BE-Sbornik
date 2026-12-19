@@ -1,15 +1,16 @@
 import uuid
 import os
+from datetime import datetime, timedelta, timezone
 from app.models.recipe import Recipe, Favorite, Review, ShoppingListItem
 from app.models.recipe_access import RecipeAccess
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.db import get_db
-from app.schemas.user import UserCreate, UserLogin, UserOut, Token, UserPublicOut, EmailUpdate, ProfileUpdate
+from app.schemas.user import UserCreate, UserLogin, UserOut, Token, UserPublicOut, EmailUpdate, ProfileUpdate, ForgotPasswordRequest, ResetPasswordRequest
 from app.crud import user as crud_user
-from app.core.security import verify_password, create_access_token, get_current_user
-from app.core.email import send_verification_email
+from app.core.security import verify_password, create_access_token, get_current_user, hash_password
+from app.core.email import send_verification_email, send_password_reset_email
 from app.models.user import User
 from typing import Annotated
 
@@ -31,7 +32,7 @@ def login(
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
     if user.is_blocked:
         raise HTTPException(status_code=403, detail="Пользователь заблокирован")
-    token = create_access_token({"sub": str(user.id)})
+    token = create_access_token({"sub": str(user.id), "tv": user.token_version})
     return {"access_token": token, "token_type": "bearer"}
 
 @router.get("/me", response_model=UserOut)
@@ -153,3 +154,43 @@ def get_public_user_profile(user_id: int, db: Session = Depends(get_db)):
     if not user or user.is_blocked:
         raise HTTPException(status_code=404, detail="Пользователь не найден")
     return user
+
+@router.post("/forgot-password")
+def forgot_password(data: ForgotPasswordRequest, db: Session = Depends(get_db)):
+    user = crud_user.get_user_by_email(db, data.email)
+
+    if user:
+        user.reset_token = uuid.uuid4().hex
+        user.reset_token_expires = datetime.now(timezone.utc) + timedelta(minutes=15)
+        db.commit()
+
+        try:
+            send_password_reset_email(user.email, user.reset_token)
+        except Exception as e:
+            print(f"[EMAIL] Ошибка отправки письма для сброса: {e}")
+
+    # Всегда отвечаем одинаково — защита от перебора email
+    return {"message": "Если email зарегистрирован, письмо отправлено."}
+
+
+@router.post("/reset-password")
+def reset_password(data: ResetPasswordRequest, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.reset_token == data.token).first()
+
+    if not user or not user.reset_token_expires:
+        raise HTTPException(status_code=400, detail="Неверный или устаревший токен")
+
+    expires = user.reset_token_expires
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+
+    if expires < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Срок действия токена истёк")
+
+    user.password_hash = hash_password(data.new_password)
+    user.reset_token = None
+    user.reset_token_expires = None
+    user.token_version = (user.token_version or 0) + 1
+    db.commit()
+
+    return {"message": "Пароль успешно изменён"}

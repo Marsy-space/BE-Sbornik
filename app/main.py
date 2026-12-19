@@ -33,6 +33,13 @@ with engine.begin() as conn:
         if "image_url" not in cat_cols:
             conn.execute(text("ALTER TABLE categories ADD COLUMN image_url VARCHAR(500)"))
 
+    if "reset_token" not in user_cols:
+        conn.execute(text("ALTER TABLE users ADD COLUMN reset_token VARCHAR(255)"))
+    if "reset_token_expires" not in user_cols:
+        conn.execute(text("ALTER TABLE users ADD COLUMN reset_token_expires TIMESTAMP WITH TIME ZONE"))
+    if "token_version" not in user_cols:
+        conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0"))
+
 
 # 3. Заполнение базовых справочников
 def seed_roles():
