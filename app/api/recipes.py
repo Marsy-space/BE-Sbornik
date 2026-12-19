@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status, Response
 from sqlalchemy import event, func
 from sqlalchemy.orm import Session, joinedload
 
@@ -42,6 +42,7 @@ def _mark_favorites(db: Session, recipes: List[Recipe], user: Optional[User]) ->
 
 @router.get("/", response_model=List[RecipeOut])
 def get_recipes(
+    response: Response,
     limit: int = 10,
     offset: int = 0,
     category_id: Optional[List[int]] = Query(None),
@@ -52,9 +53,9 @@ def get_recipes(
     min_cooking_time: Optional[int] = None,
     max_cooking_time: Optional[int] = None,
     search: Optional[str] = None,
-    exclude_allergens: Optional[List[str]] = Query(None),  # gluten, lactose, nuts, eggs
+    exclude_allergens: Optional[List[str]] = Query(None),
     exclude_is_allergen: bool = False,
-    sort: str = "popular",  # popular | time | new | date_desc | date_asc | title
+    sort: str = "popular",
     db: Session = Depends(get_db),
     current_user: Optional[User] = Depends(get_current_user_optional),
 ):
@@ -75,6 +76,27 @@ def get_recipes(
         sort=sort,
         current_user_id=current_user.id if current_user else None,
     )
+
+    # считаем общее количество с теми же фильтрами без пагинации
+    all_recipes = crud_recipe.list_recipes(
+        db=db,
+        skip=0,
+        limit=100000,
+        category_ids=category_id,
+        author_id=author_id,
+        author_name=author_name,
+        date_from=date_from,
+        date_to=date_to,
+        min_cooking_time=min_cooking_time,
+        max_cooking_time=max_cooking_time,
+        search=search,
+        exclude_allergens=exclude_allergens,
+        exclude_is_allergen=exclude_is_allergen,
+        sort=sort,
+        current_user_id=current_user.id if current_user else None,
+    )
+    response.headers["X-Total-Count"] = str(len(all_recipes))
+
     return _mark_favorites(db, recipes, current_user)
 
 @router.get("/shared-with-me", response_model=List[RecipeOut])
