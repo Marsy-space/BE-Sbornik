@@ -1,5 +1,7 @@
 import uuid
 import os
+from app.models.recipe import Recipe, Favorite, Review, ShoppingListItem
+from app.models.recipe_access import RecipeAccess
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
@@ -62,6 +64,35 @@ def update_profile(
     db.commit()
     db.refresh(current_user)
     return current_user
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_me(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Удаление собственного аккаунта и всех связанных данных навсегда"""
+    user_id = current_user.id
+    avatar_url = current_user.avatar_url
+
+    db.query(RecipeAccess).filter(RecipeAccess.user_id == user_id).delete(synchronize_session=False)
+    db.query(Favorite).filter(Favorite.user_id == user_id).delete(synchronize_session=False)
+    db.query(Review).filter(Review.user_id == user_id).delete(synchronize_session=False)
+    db.query(ShoppingListItem).filter(ShoppingListItem.user_id == user_id).delete(synchronize_session=False)
+
+    user_recipes = db.query(Recipe).filter(Recipe.author_id == user_id).all()
+    for r in user_recipes:
+        db.delete(r)
+
+    db.flush()
+    crud_user.delete_user(db, user_id)
+
+    if avatar_url and avatar_url.startswith("/static/uploads/"):
+        file_path = avatar_url.lstrip("/")
+        try:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        except OSError:
+            pass
 
 @router.patch("/me/email")
 def update_email(data: EmailUpdate, db: Session = Depends(get_db), current_user: Annotated[User, Depends(get_current_user)] = None):

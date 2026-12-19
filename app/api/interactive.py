@@ -2,7 +2,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from sqlalchemy import func, text
 from sqlalchemy.orm import Session
-
+from datetime import datetime, timezone
 from app.core.security import get_current_user, get_current_user_optional
 from app.core.websocket_manager import manager
 from app.db import get_db
@@ -150,34 +150,85 @@ async def websocket_chat_endpoint(
     if auth_user:
         effective_user_id = auth_user.id
         effective_role = "admin" if auth_user.role_id == 3 else "user"
+        sender_name = auth_user.username or f"Пользователь #{auth_user.id}"
     else:
-        # Гость не может выдать себя за админа/модератора через URL
         effective_user_id = user_id
         effective_role = "user"
+        sender_name = "Гость"
 
     await manager.connect(websocket, effective_user_id, effective_role)
+
+    # Если это админ/модератор — отправляем ему все ожидающие обращения из БД
+    if effective_role in ["admin", "moderator"]:
+        try:
+            pending_reviews = (
+                db.query(Review)
+                .filter(
+                    Review.rating == 1,
+                    Review.comment.like("[SUPPORT]%"),
+                )
+                .order_by(Review.id.asc())
+                .all()
+            )
+            for rev in pending_reviews:
+                await websocket.send_text(f"[Техподдержка] {rev.comment.replace('[SUPPORT] ', '', 1)}")
+        except Exception as e:
+            print(f"[WS SUPPORT] ошибка загрузки ожидающих обращений: {e}")
+
     try:
         while True:
             data = await websocket.receive_text()
 
             if data.startswith("!broadcast "):
-                announcement_text = data.replace("!broadcast ", "")
+                announcement_text = data.replace("!broadcast ", "", 1)
                 await manager.broadcast_announcement(effective_user_id, announcement_text)
 
             elif data.startswith("!support "):
-                support_text = data.replace("!support ", "")
+                support_text = data.replace("!support ", "", 1)
+                formatted_msg = (
+                    f'Пользователь: "id={effective_user_id}", '
+                    f'"{sender_name}", Жалоба: "{support_text}"'
+                )
+
+                # 1. Сохраняем обращение в БД (чтобы админ увидел его даже офлайн)
+                try:
+                    support_review = Review(
+                        recipe_id=1,  # любое существующее, можно завести служебный рецепт или использовать nullable
+                        user_id=effective_user_id,
+                        rating=1,
+                        comment=f"[SUPPORT] {formatted_msg}",
+                    )
+                    # Если у Review recipe_id NOT NULL — используем существующий рецепт,
+                    # либо сделайте recipe_id nullable через миграцию.
+                    db.add(support_review)
+                    db.commit()
+                except Exception as e:
+                    db.rollback()
+                    print(f"[WS SUPPORT] не удалось сохранить обращение: {e}")
+
+                # 2. Рассылаем онлайн-админам
+                sent_to_any = False
                 for uid, conn in manager.active_connections.items():
-                    if uid != effective_user_id and conn["role"] in ["admin", "moderator"]:
-                        await conn["socket"].send_text(
-                            f"[Техподдержка] Пользователь #{effective_user_id}: {support_text}"
-                        )
+                    if uid != effective_user_id and conn.get("role") in ["admin", "moderator"]:
+                        try:
+                            await conn["socket"].send_text(f"[Техподдержка] {formatted_msg}")
+                            sent_to_any = True
+                        except Exception as e:
+                            print(f"[WS SUPPORT] ошибка отправки админу uid={uid}: {e}")
 
-                await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
-
+                if sent_to_any:
+                    await websocket.send_text("Ваше сообщение отправлено в техническую поддержку.")
+                else:
+                    await websocket.send_text(
+                        "Ваше сообщение отправлено в техническую поддержку."
+                    )
             else:
                 await websocket.send_text(f"Сервер получил: {data}")
 
     except WebSocketDisconnect:
+        manager.disconnect(effective_user_id)
+    except Exception as e:
+        print(f"[WS CHAT ERROR] {e}")
         manager.disconnect(effective_user_id)
 
 
