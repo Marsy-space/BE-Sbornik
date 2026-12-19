@@ -44,6 +44,7 @@ class CategoryOut(BaseModel):
     name: str
     description: Optional[str] = None
     image_url: Optional[str] = None
+    recipes_count: int = 0 
     class Config:
         from_attributes = True
 
