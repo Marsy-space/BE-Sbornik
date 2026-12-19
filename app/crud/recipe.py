@@ -4,6 +4,7 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.logging import get_logger
+from app.core.files import delete_upload_if_unused
 from app.models.recipe import Favorite, Ingredient, Recipe, RecipeIngredient, Step
 from app.models.recipe_access import RecipeAccess
 from app.models.user import User
@@ -224,6 +225,9 @@ def update_recipe(
     if recipe.author_id != actor_id and actor_role_id != 3:
         return None
 
+    old_image_url = recipe.image_url
+    old_step_images = {st.image_url for st in recipe.steps if st.image_url}
+
     update_data = data.model_dump(exclude_unset=True) if hasattr(data, "model_dump") else data.dict(exclude_unset=True)
     steps_data = update_data.pop("steps", None)
     ingredients_data = update_data.pop("ingredients", None)
@@ -237,6 +241,13 @@ def update_recipe(
         _sync_steps(db, recipe.id, steps_data)
 
     db.commit()
+
+    # после коммита удаляем старые файлы, если они больше не используются
+    new_step_images = {st.image_url for st in db.query(Step).filter(Step.recipe_id == recipe.id).all() if st.image_url}
+    candidates = ({old_image_url} if old_image_url else set()) | (old_step_images - new_step_images)
+    for url in candidates:
+        if url and url != recipe.image_url:
+            delete_upload_if_unused(db, url)
 
     logger.info(f"Обновлён рецепт id={recipe_id} пользователем id={actor_id}")
     return get_recipe(db, recipe_id)
@@ -254,8 +265,20 @@ def delete_recipe(
     if recipe.author_id != actor_id and actor_role_id != 3:
         return False
 
+    image_urls = set()
+    if recipe.image_url:
+        image_urls.add(recipe.image_url)
+    for st in recipe.steps:
+        if st.image_url:
+            image_urls.add(st.image_url)
+
     db.delete(recipe)
     db.commit()
+
+    # удаляем файлы, если на них больше никто не ссылается
+    for url in image_urls:
+        delete_upload_if_unused(db, url)
+
     logger.info(f"Удалён рецепт id={recipe_id} пользователем id={actor_id}")
     return True
 
