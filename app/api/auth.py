@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from app.db import get_db
-from app.schemas.user import UserCreate, UserLogin, UserOut, Token, UserPublicOut, EmailUpdate, ProfileUpdate, ForgotPasswordRequest, ResetPasswordRequest
+from app.schemas.user import UserCreate, UserLogin, UserOut, Token, UserPublicOut, EmailUpdate, ProfileUpdate, ForgotPasswordRequest, ResetPasswordRequest, ChangePasswordRequest
 from app.crud import user as crud_user
 from app.core.security import verify_password, create_access_token, get_current_user, hash_password
 from app.core.email import send_verification_email, send_password_reset_email
@@ -194,3 +194,30 @@ def reset_password(data: ResetPasswordRequest, db: Session = Depends(get_db)):
     db.commit()
 
     return {"message": "Пароль успешно изменён"}
+
+@router.post("/change-password")
+def change_password(
+    data: ChangePasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not verify_password(data.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="Неверный текущий пароль")
+
+    if data.current_password == data.new_password:
+        raise HTTPException(status_code=400, detail="Новый пароль должен отличаться от текущего")
+
+    current_user.password_hash = hash_password(data.new_password)
+    current_user.token_version = (current_user.token_version or 0) + 1
+    db.commit()
+
+    # возвращаем новый токен, чтобы пользователь остался в системе
+    token = create_access_token({
+        "sub": str(current_user.id),
+        "tv": current_user.token_version,
+    })
+    return {
+        "message": "Пароль успешно изменён",
+        "access_token": token,
+        "token_type": "bearer",
+    }
