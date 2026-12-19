@@ -14,15 +14,25 @@ router = APIRouter(tags=["dictionaries"])
 # Категории
 @router.get("/categories", response_model=List[CategoryOut])
 def get_categories(db: Session = Depends(get_db)):
-    # Считаем количество рецептов в каждой категории и сортируем по убыванию
-    categories = (
-        db.query(Category)
-        .outerjoin(Recipe, Recipe.category_id == Category.id)
-        .group_by(Category.id)
-        .order_by(func.count(Recipe.id).desc())
-        .all()
+    counts = dict(
+        # считаем только публичные рецепты
+        db.query(Recipe.category_id, func.count(Recipe.id))
+            .filter(Recipe.is_private == False)
+            .group_by(Recipe.category_id)
     )
-    return categories
+    categories = db.query(Category).all()
+    categories.sort(key=lambda c: counts.get(c.id, 0), reverse=True)
+
+    return [
+        CategoryOut(
+            id=c.id,
+            name=c.name,
+            description=c.description,
+            image_url=getattr(c, "image_url", None),
+            recipes_count=counts.get(c.id, 0),
+        )
+        for c in categories
+    ]
 
 @router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 def create_category(
