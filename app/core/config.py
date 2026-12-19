@@ -6,6 +6,9 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
 
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+
     model_config = SettingsConfigDict(env_file=".env")
 
 settings = Settings()

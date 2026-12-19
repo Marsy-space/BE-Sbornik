@@ -26,6 +26,9 @@ class User(Base):
     last_activity = Column(DateTime)
     is_verified = Column(Boolean, default=False, nullable=False) # Статус подтверждения email
     verify_token = Column(String(255), nullable=True) # Токен для подтверждения
+    token_version = Column(Integer, nullable=False, default=0)
+    reset_token = Column(String(255), nullable=True)
+    reset_token_expires = Column(DateTime, nullable=True)
     avatar_url = Column(String(500), nullable=True) # Ссылка на аватарку
     allergens = Column(String(255), nullable=True, default="") # Список аллергенов через запятую
 

@@ -54,6 +54,11 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
         raise credentials_exception
     if user.is_blocked:
         raise HTTPException(status_code=403, detail="Пользователь заблокирован")
+    
+    token_tv = payload.get("tv", 0)
+    if token_tv != user.token_version:
+        raise credentials_exception
+    
     return user
 
 def get_current_user_optional(
@@ -73,6 +78,11 @@ def get_current_user_optional(
     user = db.query(User).filter(User.id == int(user_id)).first()
     if user is None or user.is_blocked:
         return None
+
+    token_tv = payload.get("tv", 0)
+    if token_tv != user.token_version:
+        return None
+    
     return user
 
 def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
