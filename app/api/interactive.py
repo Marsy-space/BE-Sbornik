@@ -88,12 +88,10 @@ def search_by_ingredients(
     if not unique_ids:
         return []
 
-    # 1. Ищем рецепты, в которых есть все/любой из нужных ингредиентов
     query = db.query(Recipe).join(RecipeIngredient).filter(
         RecipeIngredient.ingredient_id.in_(payload.ingredient_ids)
     )
 
-    # 2. Если переданы аллергены, исключаем рецепты, где они встречаются
     if payload.exclude_ingredient_ids:
         excluded_recipes_subquery = db.query(RecipeIngredient.recipe_id).filter(
             RecipeIngredient.ingredient_id.in_(payload.exclude_ingredient_ids)
@@ -136,6 +134,28 @@ def get_shopping_list(db: Session = Depends(get_db), current_user: User = Depend
     return db.query(ShoppingListItem).filter(ShoppingListItem.user_id == current_user.id).all()
 
 
+def _get_support_storage_ids(db: Session, fallback_user_id: int) -> tuple[Optional[int], Optional[int]]:
+    """Возвращает существующие (recipe_id, user_id) для записи служебных сообщений поддержки в Review"""
+    recipe = db.query(Recipe).order_by(Recipe.id.asc()).first()
+    user = db.query(User).filter(User.id == fallback_user_id).first()
+    if not user:
+        user = db.query(User).order_by(User.id.asc()).first()
+    if not user:
+        return None, None
+    if not recipe:
+        recipe = Recipe(
+            id=1,
+            title="Классические пышные сырники",
+            cooking_time=30,
+            servings=2,
+            author_id=user.id,
+        )
+        db.add(recipe)
+        db.commit()
+        db.refresh(recipe)
+    return recipe.id, user.id
+
+
 @router.websocket("/ws/chat/{user_id}")
 async def websocket_chat_endpoint(
     websocket: WebSocket,
@@ -157,7 +177,7 @@ async def websocket_chat_endpoint(
 
     await manager.connect(websocket, effective_user_id, effective_role)
 
-    # Если это админ/модератор — отправляем ему только ещё НЕ доставленные обращения из БД
+    # 1. Если зашёл админ/модератор — доставляем ему ожидающие обращения
     if effective_role in ["admin", "moderator"]:
         try:
             pending_reviews = (
@@ -179,6 +199,28 @@ async def websocket_chat_endpoint(
             db.rollback()
             print(f"[WS SUPPORT] ошибка загрузки ожидающих обращений: {e}")
 
+    # 2. Если зашёл пользователь — доставляем ответы поддержки, отправленные ему пока он был офлайн
+    try:
+        reply_prefix = f"[REPLY_TO:{effective_user_id}] "
+        pending_replies = (
+            db.query(Review)
+            .filter(
+                Review.rating == 1,
+                Review.comment.like(f"{reply_prefix}%"),
+            )
+            .order_by(Review.id.asc())
+            .all()
+        )
+        if pending_replies:
+            for rep in pending_replies:
+                reply_body = rep.comment.replace(reply_prefix, "", 1)
+                await websocket.send_text(f"[Ответ поддержки] {reply_body}")
+                rep.comment = f"[REPLY_SENT:{effective_user_id}] {reply_body}"
+            db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[WS REPLY] ошибка загрузки офлайн-ответов: {e}")
+
     try:
         while True:
             data = await websocket.receive_text()
@@ -187,6 +229,47 @@ async def websocket_chat_endpoint(
                 announcement_text = data.replace("!broadcast ", "", 1)
                 await manager.broadcast_announcement(effective_user_id, announcement_text)
 
+            elif data.startswith("!reply "):
+                if effective_role not in ["admin", "moderator"]:
+                    continue
+
+                rest = data.replace("!reply ", "", 1).strip()
+                parts = rest.split(" ", 1)
+                if len(parts) < 2 or not parts[0].isdigit():
+                    await websocket.send_text("Неверный формат ответа. Используйте: !reply <id> <текст>")
+                    continue
+
+                target_uid = int(parts[0])
+                reply_text = parts[1].strip()
+                if not reply_text:
+                    continue
+
+                sent_to_user = False
+                target_conn = manager.active_connections.get(target_uid)
+                if target_conn:
+                    try:
+                        await target_conn["socket"].send_text(f"[Ответ поддержки] {reply_text}")
+                        sent_to_user = True
+                    except Exception as e:
+                        print(f"[WS REPLY] ошибка отправки пользователю uid={target_uid}: {e}")
+
+                prefix = f"[REPLY_SENT:{target_uid}]" if sent_to_user else f"[REPLY_TO:{target_uid}]"
+                try:
+                    rec_id, uid_for_db = _get_support_storage_ids(db, effective_user_id)
+                    if rec_id and uid_for_db:
+                        db.add(
+                            Review(
+                                recipe_id=rec_id,
+                                user_id=uid_for_db,
+                                rating=1,
+                                comment=f"{prefix} {reply_text}",
+                            )
+                        )
+                        db.commit()
+                except Exception as e:
+                    db.rollback()
+                    print(f"[WS REPLY] не удалось сохранить ответ: {e}")
+
             elif data.startswith("!support "):
                 support_text = data.replace("!support ", "", 1)
                 formatted_msg = (
@@ -194,7 +277,6 @@ async def websocket_chat_endpoint(
                     f'"{sender_name}", Жалоба: "{support_text}"'
                 )
 
-                # 1. Пробуем сразу отправить всем онлайн-админам/модераторам
                 sent_to_any = False
                 for uid, conn in list(manager.active_connections.items()):
                     if uid != effective_user_id and conn.get("role") in ["admin", "moderator"]:
@@ -204,17 +286,19 @@ async def websocket_chat_endpoint(
                         except Exception as e:
                             print(f"[WS SUPPORT] ошибка отправки админу uid={uid}: {e}")
 
-                # 2. Сохраняем в БД (если никто из админов не онлайн — пометим как ожидающее "[SUPPORT] ")
                 prefix = "[SUPPORT_SENT]" if sent_to_any else "[SUPPORT]"
                 try:
-                    support_review = Review(
-                        recipe_id=1,
-                        user_id=effective_user_id,
-                        rating=1,
-                        comment=f"{prefix} {formatted_msg}",
-                    )
-                    db.add(support_review)
-                    db.commit()
+                    rec_id, uid_for_db = _get_support_storage_ids(db, effective_user_id)
+                    if rec_id and uid_for_db:
+                        db.add(
+                            Review(
+                                recipe_id=rec_id,
+                                user_id=uid_for_db,
+                                rating=1,
+                                comment=f"{prefix} {formatted_msg}",
+                            )
+                        )
+                        db.commit()
                 except Exception as e:
                     db.rollback()
                     print(f"[WS SUPPORT] не удалось сохранить обращение: {e}")
@@ -258,6 +342,7 @@ def get_recipe_comments(recipe_id: int, db: Session = Depends(get_db)):
         .filter(
             Review.recipe_id == recipe_id,
             ~Review.comment.like("[SUPPORT%"),
+            ~Review.comment.like("[REPLY_%"),
         )
         .order_by(Review.created_at.asc(), Review.id.asc())
         .all()
@@ -312,7 +397,6 @@ async def recipe_chat_endpoint(
             if not text_msg:
                 continue
 
-            # Писать комментарии можно только с валидным JWT-токеном
             if not auth_user or auth_user.is_blocked:
                 await websocket.send_text(
                     '{"type": "error", "detail": "Оставлять комментарии могут только зарегистрированные пользователи."}'
