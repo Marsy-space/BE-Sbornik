@@ -8,10 +8,11 @@ from app.core.security import get_current_user, get_current_user_optional
 from app.crud import recipe as crud_recipe, recipe_access as crud_access
 from app.models.recipe_access import RecipeAccess
 from app.db import engine, get_db
-from app.models.recipe import Favorite, Recipe, RecipeIngredient, Step
+from app.models.recipe import Favorite, Recipe, RecipeIngredient, Step, RecipeVersion, Ingredient, Category
 from app.models.user import User
 from app.recipe_data import STATIC_RECIPES
-from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate, RecipeAccessGrantRequest, RecipeAccessOut
+from app.schemas.recipe import RecipeCreate, RecipeOut, RecipeUpdate, RecipeAccessGrantRequest, RecipeAccessOut, RecipeVersionOut, RecipeVersionDetailOut
+from app.crud.recipe import save_recipe_version, restore_recipe_version, copy_recipe_from_version
 
 RECIPE_NOT_FOUND = "Рецепт не найден"
 
@@ -198,6 +199,9 @@ def copy_recipe_to_my_recipes(
             image_url=st.image_url,
         ))
 
+    db.flush()
+    db.refresh(copied)
+    save_recipe_version(db, copied, changed_by=current_user.id, comment="Копия рецепта")
     db.commit()
     db.refresh(copied)
     return copied
@@ -330,3 +334,137 @@ def revoke_recipe_access(
         raise HTTPException(status_code=403, detail="Нет прав для изменения доступа")
 
     crud_access.revoke_access(db, recipe_id, recipe.author_id, target_user_id)
+
+
+@router.get("/{recipe_id}/versions", response_model=List[RecipeVersionOut])
+def get_recipe_versions(
+    recipe_id: int,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    recipe = crud_recipe.get_recipe(db, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+
+    user_id = current_user.id if current_user else None
+    role_id = current_user.role_id if current_user else None
+    if not crud_recipe.can_view_recipe(db, recipe, user_id=user_id, role_id=role_id):
+        raise HTTPException(status_code=403, detail="Это приватный рецепт")
+
+    versions = (
+        db.query(RecipeVersion)
+        .options(joinedload(RecipeVersion.author))
+        .filter(RecipeVersion.recipe_id == recipe_id)
+        .order_by(RecipeVersion.version_number.desc())
+        .all()
+    )
+    return [
+        RecipeVersionOut(
+            id=v.id,
+            recipe_id=v.recipe_id,
+            version_number=v.version_number,
+            changed_by=v.changed_by,
+            changed_by_username=v.author.username if v.author else None,
+            comment=v.comment,
+            created_at=v.created_at,
+        )
+        for v in versions
+    ]
+
+
+@router.get("/{recipe_id}/versions/{version_id}", response_model=RecipeVersionDetailOut)
+def get_recipe_version(
+    recipe_id: int,
+    version_id: int,
+    db: Session = Depends(get_db),
+    current_user: Optional[User] = Depends(get_current_user_optional),
+):
+    recipe = crud_recipe.get_recipe(db, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+
+    user_id = current_user.id if current_user else None
+    role_id = current_user.role_id if current_user else None
+    if not crud_recipe.can_view_recipe(db, recipe, user_id=user_id, role_id=role_id):
+        raise HTTPException(status_code=403, detail="Это приватный рецепт")
+
+    v = (
+        db.query(RecipeVersion)
+        .options(joinedload(RecipeVersion.author))
+        .filter(RecipeVersion.id == version_id, RecipeVersion.recipe_id == recipe_id)
+        .first()
+    )
+    if not v:
+        raise HTTPException(status_code=404, detail="Версия не найдена")
+
+    snapshot = dict(v.snapshot or {})
+    ing_list = snapshot.get("ingredients", [])
+    if ing_list:
+        ids = [x.get("ingredient_id") for x in ing_list if x.get("ingredient_id")]
+        ings = db.query(Ingredient).filter(Ingredient.id.in_(ids)).all() if ids else []
+        ing_map = {ing.id: {"name": ing.name, "unit": ing.unit} for ing in ings}
+        enriched = []
+        for x in ing_list:
+            info = ing_map.get(x.get("ingredient_id"), {})
+            enriched.append({
+                "ingredient_id": x.get("ingredient_id"),
+                "name": info.get("name", f"Ингредиент #{x.get('ingredient_id')}"),
+                "unit": info.get("unit", "гр"),
+                "amount": x.get("amount"),
+            })
+        snapshot["ingredients"] = enriched
+    cat_id = snapshot.get("category_id")
+    if cat_id:
+        cat = db.query(Category).filter(Category.id == cat_id).first()
+        snapshot["category_name"] = cat.name if cat else None
+    else:
+        snapshot["category_name"] = None
+
+    return RecipeVersionDetailOut(
+        id=v.id,
+        recipe_id=v.recipe_id,
+        version_number=v.version_number,
+        changed_by=v.changed_by,
+        changed_by_username=v.author.username if v.author else None,
+        comment=v.comment,
+        created_at=v.created_at,
+        snapshot=snapshot,
+    )
+
+
+@router.post("/{recipe_id}/versions/{version_id}/restore", response_model=RecipeOut)
+def restore_recipe_version_endpoint(
+    recipe_id: int,
+    version_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    restored = restore_recipe_version(
+        db, recipe_id, version_id,
+        actor_id=current_user.id,
+        actor_role_id=current_user.role_id,
+    )
+    if restored is None:
+        raise HTTPException(status_code=403, detail="Нет прав или версия не найдена")
+    return restored
+
+
+@router.post("/{recipe_id}/versions/{version_id}/copy", response_model=RecipeOut, status_code=status.HTTP_201_CREATED)
+def copy_recipe_version_to_my_recipes(
+    recipe_id: int,
+    version_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Сохранить выбранную версию рецепта в свои приватные рецепты."""
+    recipe = crud_recipe.get_recipe(db, recipe_id)
+    if not recipe:
+        raise HTTPException(status_code=404, detail=RECIPE_NOT_FOUND)
+
+    if not crud_recipe.can_view_recipe(db, recipe, user_id=current_user.id, role_id=current_user.role_id):
+        raise HTTPException(status_code=403, detail="Это приватный рецепт")
+
+    copied = copy_recipe_from_version(db, recipe_id, version_id, actor_id=current_user.id)
+    if copied is None:
+        raise HTTPException(status_code=404, detail="Версия не найдена")
+    return copied

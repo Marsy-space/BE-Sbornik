@@ -1,7 +1,9 @@
 import os
+import json
+from sqlalchemy import cast, String
 from sqlalchemy.orm import Session
 from app.models.user import User
-from app.models.recipe import Recipe, Step, Category
+from app.models.recipe import Recipe, Step, Category, RecipeVersion
 
 UPLOAD_PREFIX = "/static/uploads/"
 
@@ -31,6 +33,15 @@ def is_url_used(db: Session, url: str | None) -> bool:
         return True
     if db.query(Category.id).filter(Category.image_url == url).first():
         return True
+
+    # проверяем, есть ли url в снимках версий
+    versions = db.query(RecipeVersion.snapshot).all()
+    for (snap,) in versions:
+        if not snap:
+            continue
+        text = json.dumps(snap, ensure_ascii=False) if not isinstance(snap, str) else snap
+        if url in text:
+            return True
 
     return False
 

@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.logging import get_logger
 from app.core.files import delete_upload_if_unused
-from app.models.recipe import Favorite, Ingredient, Recipe, RecipeIngredient, Step
+from app.models.recipe import Favorite, Ingredient, Recipe, RecipeIngredient, Step, RecipeVersion
 from app.models.recipe_access import RecipeAccess
 from app.models.user import User
 from app.schemas.recipe import RecipeCreate, RecipeUpdate
@@ -85,6 +85,9 @@ def create_recipe(db: Session, data: RecipeCreate, author_id: int) -> Recipe:
     if steps_data:
         _sync_steps(db, recipe.id, steps_data)
 
+    db.flush()
+    db.refresh(recipe)
+    save_recipe_version(db, recipe, changed_by=author_id, comment="Создание рецепта")
     db.commit()
     db.refresh(recipe)
     logger.info(f"Создан рецепт id={recipe.id} автором id={author_id}")
@@ -213,18 +216,14 @@ def list_recipes(
     return query.distinct().offset(skip).limit(limit).all()
 
 
-def update_recipe(
-    db: Session,
-    recipe_id: int,
-    data: RecipeUpdate,
-    actor_id: int,
-    actor_role_id: int = 2,
-) -> Recipe | None:
+def update_recipe(db, recipe_id, data, actor_id, actor_role_id=2):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         return None
     if recipe.author_id != actor_id and actor_role_id != 3:
         return None
+
+    db.refresh(recipe)
 
     old_image_url = recipe.image_url
     old_step_images = {st.image_url for st in recipe.steps if st.image_url}
@@ -241,9 +240,12 @@ def update_recipe(
     if steps_data is not None:
         _sync_steps(db, recipe.id, steps_data)
 
+    db.flush()
+    db.refresh(recipe)
+    save_recipe_version(db, recipe, changed_by=actor_id, comment="Редактирование рецепта")
     db.commit()
 
-    # после коммита удаляем старые файлы, если они больше не используются
+    # удаление неиспользуемых файлов
     new_step_images = {st.image_url for st in db.query(Step).filter(Step.recipe_id == recipe.id).all() if st.image_url}
     candidates = ({old_image_url} if old_image_url else set()) | (old_step_images - new_step_images)
     for url in candidates:
@@ -312,4 +314,151 @@ def can_view_recipe(db: Session, recipe: Recipe, user_id: int | None, role_id: i
         .filter(RecipeAccess.recipe_id == recipe.id, RecipeAccess.user_id == user_id)
         .first()
     )
-    return access is not None[cite: 13, 14, 15, 17, 18]
+    return access is not None
+
+
+def _serialize_recipe(recipe: Recipe) -> dict:
+    """Полный снимок рецепта для истории версий. Картинки — только пути, не base64."""
+    return {
+        "title": recipe.title,
+        "description": recipe.description,
+        "cooking_time": recipe.cooking_time,
+        "servings": recipe.servings,
+        "calories": recipe.calories,
+        "category_id": recipe.category_id,
+        "image_url": recipe.image_url,
+        "is_private": recipe.is_private,
+        "ingredients": [
+            {"ingredient_id": ri.ingredient_id, "amount": ri.amount}
+            for ri in recipe.ingredients
+        ],
+        "steps": [
+            {
+                "step_number": st.step_number,
+                "description": st.description,
+                "image_url": st.image_url,
+            }
+            for st in sorted(recipe.steps, key=lambda s: s.step_number)
+        ],
+    }
+
+
+def save_recipe_version(
+    db: Session,
+    recipe: Recipe,
+    changed_by: Optional[int] = None,
+    comment: Optional[str] = None,
+) -> RecipeVersion:
+    """Сохраняет текущее состояние рецепта как новую версию."""
+    last = (
+        db.query(func.max(RecipeVersion.version_number))
+        .filter(RecipeVersion.recipe_id == recipe.id)
+        .scalar()
+    )
+    next_number = (last or 0) + 1
+
+    version = RecipeVersion(
+        recipe_id=recipe.id,
+        version_number=next_number,
+        snapshot=_serialize_recipe(recipe),
+        changed_by=changed_by,
+        comment=comment,
+    )
+    db.add(version)
+    return version
+
+
+def restore_recipe_version(
+    db: Session,
+    recipe_id: int,
+    version_id: int,
+    actor_id: int,
+    actor_role_id: int = 2,
+) -> Recipe | None:
+    recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
+    if not recipe:
+        return None
+    if recipe.author_id != actor_id and actor_role_id != 3:
+        return None
+
+    version = (
+        db.query(RecipeVersion)
+        .filter(RecipeVersion.id == version_id, RecipeVersion.recipe_id == recipe_id)
+        .first()
+    )
+    if not version:
+        return None
+
+    snap = version.snapshot
+
+    recipe.title = snap.get("title", recipe.title)
+    recipe.description = snap.get("description")
+    recipe.cooking_time = snap.get("cooking_time", recipe.cooking_time)
+    recipe.servings = snap.get("servings", recipe.servings)
+    recipe.calories = snap.get("calories")
+    recipe.category_id = snap.get("category_id")
+    recipe.image_url = snap.get("image_url")
+    recipe.is_private = snap.get("is_private", recipe.is_private)
+
+    _sync_ingredients(db, recipe.id, snap.get("ingredients", []))
+    _sync_steps(db, recipe.id, snap.get("steps", []))
+
+    db.flush()
+    db.refresh(recipe)
+    save_recipe_version(
+        db, recipe, changed_by=actor_id,
+        comment=f"Восстановление версии #{version.version_number}",
+    )
+    db.commit()
+    db.refresh(recipe)
+    logger.info(f"Рецепт id={recipe_id} восстановлен из версии {version_id} пользователем id={actor_id}")
+    return get_recipe(db, recipe_id)
+
+
+def copy_recipe_from_version(
+    db: Session,
+    recipe_id: int,
+    version_id: int,
+    actor_id: int,
+) -> Recipe | None:
+    """Создаёт приватную копию рецепта на основе снимка конкретной версии."""
+    version = (
+        db.query(RecipeVersion)
+        .filter(RecipeVersion.id == version_id, RecipeVersion.recipe_id == recipe_id)
+        .first()
+    )
+    if not version:
+        return None
+
+    snap = version.snapshot
+
+    copied = Recipe(
+        title=snap.get("title") or "Без названия",
+        description=snap.get("description"),
+        cooking_time=snap.get("cooking_time") or 1,
+        servings=snap.get("servings") or 1,
+        calories=snap.get("calories"),
+        category_id=snap.get("category_id"),
+        image_url=snap.get("image_url"),
+        author_id=actor_id,
+        is_private=True,
+    )
+    db.add(copied)
+    db.flush()
+
+    _sync_ingredients(db, copied.id, snap.get("ingredients", []))
+    _sync_steps(db, copied.id, snap.get("steps", []))
+
+    db.flush()
+    db.refresh(copied)
+    save_recipe_version(
+        db, copied, changed_by=actor_id,
+        comment=f"Копия из версии #{version.version_number}",
+    )
+    db.commit()
+    db.refresh(copied)
+    logger.info(
+        f"Создана копия рецепта id={copied.id} из версии {version_id} "
+        f"рецепта id={recipe_id} пользователем id={actor_id}"
+    )
+    return copied

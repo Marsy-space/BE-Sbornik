@@ -65,11 +65,14 @@ def update_user_role(
 @router.get("/stats")
 def get_stats(db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
     total_users = db.query(func.count(User.id)).scalar()
-    total_recipes = db.query(func.count(Recipe.id)).scalar()
+    public_recipes = db.query(func.count(Recipe.id)).filter(Recipe.is_private == False).scalar()  # noqa: E712
+    private_recipes = db.query(func.count(Recipe.id)).filter(Recipe.is_private == True).scalar()   # noqa: E712
     total_favorites = db.query(func.count(Favorite.user_id)).scalar()
 
     return {
         "total_users": total_users,
-        "total_recipes": total_recipes,
+        "total_recipes": public_recipes + private_recipes,
+        "public_recipes": public_recipes,
+        "private_recipes": private_recipes,
         "total_favorites": total_favorites,
     }
