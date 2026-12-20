@@ -439,6 +439,24 @@
         <mxCell id="u9RXd7glUTCpo8oG0NIU-152" connectable="0" parent="u9RXd7glUTCpo8oG0NIU-151" style="edgeLabel;resizable=0;html=1;;align=center;verticalAlign=middle;" value="extend" vertex="1">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
+        <mxCell id="u9RXd7glUTCpo8oG0NIU-200" connectable="0" parent="1" style="group" value="" vertex="1">
+          <mxGeometry height="60" width="120" x="352.5" y="125" as="geometry" />
+        </mxCell>
+        <mxCell id="u9RXd7glUTCpo8oG0NIU-201" parent="u9RXd7glUTCpo8oG0NIU-200" style="ellipse;whiteSpace=wrap;html=1;shapeInside=1;" value="" vertex="1">
+          <mxGeometry height="60" width="120" as="geometry" />
+        </mxCell>
+        <mxCell id="u9RXd7glUTCpo8oG0NIU-202" parent="u9RXd7glUTCpo8oG0NIU-200" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Выбрать язык интерфейса (RU/BE/EN)" vertex="1">
+          <mxGeometry height="30" width="96" x="12" y="15" as="geometry" />
+        </mxCell>
+        <mxCell id="u9RXd7glUTCpo8oG0NIU-203" edge="1" parent="1" source="u9RXd7glUTCpo8oG0NIU-1" target="u9RXd7glUTCpo8oG0NIU-201" style="endArrow=none;html=1;edgeStyle=orthogonalEdgeStyle;rounded=1;" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="u9RXd7glUTCpo8oG0NIU-204" edge="1" parent="1" source="u9RXd7glUTCpo8oG0NIU-3" target="u9RXd7glUTCpo8oG0NIU-201" style="endArrow=none;html=1;edgeStyle=orthogonalEdgeStyle;rounded=1;" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="u9RXd7glUTCpo8oG0NIU-205" edge="1" parent="1" source="u9RXd7glUTCpo8oG0NIU-2" target="u9RXd7glUTCpo8oG0NIU-201" style="endArrow=none;html=1;edgeStyle=orthogonalEdgeStyle;rounded=1;" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
       </root>
     </mxGraphModel>
   </diagram>
