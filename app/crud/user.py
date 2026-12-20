@@ -5,6 +5,7 @@ from app.schemas.user import UserCreate
 from app.core.security import hash_password
 from app.core.logging import get_logger
 from app.core.email import send_verification_email
+from datetime import datetime, timezone
 
 logger = get_logger()
 
@@ -17,7 +18,8 @@ def create_user(db: Session, data: UserCreate) -> User:
         username=data.username,
         role_id=2, # User
         is_verified=False,
-        verify_token=verification_token
+        verify_token=verification_token,
+        accepted_rules_at=datetime.now(timezone.utc) if data.accepted_rules else None,
     )
     db.add(user)
     db.commit()
