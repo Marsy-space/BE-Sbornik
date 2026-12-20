@@ -411,6 +411,7 @@ def get_recipe_version(
                 "name": info.get("name", f"Ингредиент #{x.get('ingredient_id')}"),
                 "unit": info.get("unit", "гр"),
                 "amount": x.get("amount"),
+                "amount_text": x.get("amount_text"),
             })
         snapshot["ingredients"] = enriched
     cat_id = snapshot.get("category_id")
