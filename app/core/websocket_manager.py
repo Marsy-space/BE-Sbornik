@@ -14,9 +14,20 @@ class ConnectionManager:
         await websocket.accept()
         self.active_connections[user_id] = {"socket": websocket, "role": role}
 
-    def disconnect(self, user_id: int):
+    def disconnect(self, user_id: int, websocket: WebSocket = None):
         if user_id in self.active_connections:
-            del self.active_connections[user_id]
+            if websocket is None or self.active_connections[user_id].get("socket") is websocket:
+                del self.active_connections[user_id]
+
+    async def broadcast_announcement(self, sender_id: int, message: str, sender_role: str = None):
+        role = sender_role or self.active_connections.get(sender_id, {}).get("role")
+        if role not in ["admin", "moderator"]:
+            return
+        for uid, conn in list(self.active_connections.items()):
+            try:
+                await conn["socket"].send_text(f"[РАССЫЛКА ОТ АДМИНА]: {message}")
+            except Exception:
+                pass
 
     async def broadcast_announcement(self, sender_id: int, message: str):
         if self.active_connections.get(sender_id, {}).get("role") not in ["admin", "moderator"]:
