@@ -311,4 +311,4 @@ def can_view_recipe(db: Session, recipe: Recipe, user_id: int | None, role_id: i
         .filter(RecipeAccess.recipe_id == recipe.id, RecipeAccess.user_id == user_id)
         .first()
     )
-    return access is not None[cite: 13, 14, 15, 17, 18]
+    return access is not None
