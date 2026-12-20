@@ -62,6 +62,7 @@ class RecipeCreate(BaseModel):
     is_private: bool = False
     ingredients: List[RecipeIngredientInput] = []
     steps: List[StepInput] = []
+    save_private_copy: bool = False
 
 class RecipeUpdate(BaseModel):
     title: Optional[str] = None

@@ -78,6 +78,7 @@ def _sync_steps(db: Session, recipe_id: int, steps_data) -> None:
 
 def create_recipe(db: Session, data: RecipeCreate, author_id: int) -> Recipe:
     payload = data.model_dump() if hasattr(data, "model_dump") else data.dict()
+    payload.pop("save_private_copy", None)
     ingredients_data = payload.pop("ingredients", [])
     steps_data = payload.pop("steps", [])
 
