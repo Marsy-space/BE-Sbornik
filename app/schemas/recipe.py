@@ -123,7 +123,6 @@ class ShoppingItemOut(BaseModel):
         from_attributes = True
 
 
-
 class RecipeAccessGrantRequest(BaseModel):
     emails: List[str]
 
@@ -137,3 +136,20 @@ class RecipeAccessOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class RecipeVersionOut(BaseModel):
+    id: int
+    recipe_id: int
+    version_number: int
+    changed_by: Optional[int] = None
+    changed_by_username: Optional[str] = None
+    comment: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class RecipeVersionDetailOut(RecipeVersionOut):
+    snapshot: dict
