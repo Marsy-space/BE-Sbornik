@@ -146,11 +146,11 @@ def create_recipe(
     current_user: User = Depends(get_current_user),
 ):
     created = crud_recipe.create_recipe(db, data, author_id=current_user.id)
-    if not data.is_private:
+    if not data.is_private and getattr(data, "save_private_copy", False):
         private_data = (
-            data.model_copy(update={"is_private": True})
+            data.model_copy(update={"is_private": True, "save_private_copy": False})
             if hasattr(data, "model_copy")
-            else data.copy(update={"is_private": True})
+            else data.copy(update={"is_private": True, "save_private_copy": False})
         )
         crud_recipe.create_recipe(db, private_data, author_id=current_user.id)
     return created
