@@ -1,11 +1,13 @@
 from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 from typing import Optional, List
+from datetime import datetime
 
 
 class UserCreate(BaseModel):
     email: EmailStr
     password: str = Field(min_length=6)
     username: str = Field(min_length=2)
+    accepted_rules: bool = False
 
 
 class UserLogin(BaseModel):
@@ -22,6 +24,7 @@ class UserOut(BaseModel):
     is_verified: bool
     avatar_url: Optional[str] = None
     allergens: List[str] = []
+    accepted_rules_at: Optional[datetime] = None
 
     @field_validator("allergens", mode="before")
     @classmethod

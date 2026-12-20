@@ -21,6 +21,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 def register(data: UserCreate, db: Session = Depends(get_db)):
     if crud_user.get_user_by_email(db, data.email):
         raise HTTPException(status_code=400, detail="Пользователь с таким email уже существует")
+    if not data.accepted_rules:
+        raise HTTPException(status_code=400, detail="Необходимо принять условия сервиса")
     return crud_user.create_user(db, data)
 
 @router.post("/login", response_model=Token)
@@ -33,6 +35,27 @@ def login(
         raise HTTPException(status_code=401, detail="Неверный email или пароль")
     if user.is_blocked:
         raise HTTPException(status_code=403, detail="Пользователь заблокирован")
+    if not user.accepted_rules_at:
+        raise HTTPException(status_code=403, detail="RULES_NOT_ACCEPTED")
+
+    token = create_access_token({"sub": str(user.id), "tv": user.token_version})
+    return {"access_token": token, "token_type": "bearer"}
+
+@router.post("/accept-rules", response_model=Token)
+def accept_rules(
+    form_data: OAuth2PasswordRequestForm = Depends(),
+    db: Session = Depends(get_db),
+):
+    user = crud_user.get_user_by_email(db, form_data.username)
+    if not user or not verify_password(form_data.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Неверный email или пароль")
+    if user.is_blocked:
+        raise HTTPException(status_code=403, detail="Пользователь заблокирован")
+
+    user.accepted_rules_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(user)
+
     token = create_access_token({"sub": str(user.id), "tv": user.token_version})
     return {"access_token": token, "token_type": "bearer"}
 
