@@ -187,6 +187,7 @@ def copy_recipe_to_my_recipes(
             recipe_id=copied.id,
             ingredient_id=ring.ingredient_id,
             amount=ring.amount,
+            amount_text=ring.amount_text,
         ))
 
     for st in original.steps:

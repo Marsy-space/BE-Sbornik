@@ -26,7 +26,8 @@ class RecipeIngredient(Base):
     __tablename__ = "recipe_ingredients"
     recipe_id = Column(Integer, ForeignKey(FK_RECIPES_ID, ondelete="CASCADE"), primary_key=True)
     ingredient_id = Column(Integer, ForeignKey("ingredients.id", ondelete="CASCADE"), primary_key=True)
-    amount = Column(Float, nullable=False)
+    amount = Column(Float, nullable=False, default=0.0)
+    amount_text = Column(String(100), nullable=True)
     ingredient = relationship("Ingredient")
 
 class Step(Base):
@@ -82,6 +83,7 @@ class ShoppingListItem(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey(FK_USERS_ID, ondelete="CASCADE"), nullable=False)
     ingredient_name = Column(String(100), nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Float, nullable=False, default=0.0)
+    amount_text = Column(String(100), nullable=True)
     unit = Column(String(20), nullable=False)
     is_bought = Column(Boolean, default=False)

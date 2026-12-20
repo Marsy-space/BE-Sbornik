@@ -32,7 +32,15 @@ with engine.begin() as conn:
         cat_cols = {c["name"] for c in inspector.get_columns("categories")}
         if "image_url" not in cat_cols:
             conn.execute(text("ALTER TABLE categories ADD COLUMN image_url VARCHAR(500)"))
+    if inspector.has_table("recipe_ingredients"):
+        ri_cols = {c["name"] for c in inspector.get_columns("recipe_ingredients")}
+        if "amount_text" not in ri_cols:
+            conn.execute(text("ALTER TABLE recipe_ingredients ADD COLUMN amount_text VARCHAR(100)"))
 
+    if inspector.has_table("shopping_list"):
+        sl_cols = {c["name"] for c in inspector.get_columns("shopping_list")}
+        if "amount_text" not in sl_cols:
+            conn.execute(text("ALTER TABLE shopping_list ADD COLUMN amount_text VARCHAR(100)"))
     if "reset_token" not in user_cols:
         conn.execute(text("ALTER TABLE users ADD COLUMN reset_token VARCHAR(255)"))
     if "reset_token_expires" not in user_cols:
