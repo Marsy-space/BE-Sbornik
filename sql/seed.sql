@@ -9,28 +9,42 @@ BEGIN
     END IF;
 END $$;
 
--- 1. ОЧИСТКА ТАБЛИЦ
-TRUNCATE TABLE steps, recipe_ingredients, recipe_access, reviews, favorites, shopping_list, recipes, users, roles, ingredients, categories RESTART IDENTITY CASCADE;
+-- 1. ОЧИСТКА ТАБЛИЦ (все таблицы, включая справочники)
+TRUNCATE TABLE
+    steps,
+    recipe_ingredients,
+    recipe_access,
+    reviews,
+    favorites,
+    shopping_list,
+    recipes,
+    users,
+    roles,
+    ingredients,
+    categories
+RESTART IDENTITY CASCADE;
 
 -- 2. СПРАВОЧНИКИ
 
 -- Роли
-INSERT INTO roles (id, name, description) VALUES 
+INSERT INTO roles (id, name, description) VALUES
 (1, 'Guest', 'Неавторизованный пользователь'),
 (2, 'User', 'Авторизованный пользователь'),
-(3, 'Admin', 'Администратор системы');
+(3, 'Admin', 'Администратор системы')
+ON CONFLICT (id) DO NOTHING;
 
--- Категории
-INSERT INTO categories (id, name, description) VALUES 
+-- Категории (страховка от дублей, если TRUNCATE не сработал)
+INSERT INTO categories (id, name, description) VALUES
 (1, 'Супы', 'Первые блюда'),
 (2, 'Салаты', 'Холодные закуски'),
 (3, 'Десерты', 'Сладкое'),
 (4, 'Выпечка', 'Хлебобулочные изделия'),
 (5, 'Завтраки', 'Утренняя еда'),
-(6, 'Обеды', 'Дневная еда');
+(6, 'Обеды', 'Дневная еда')
+ON CONFLICT (name) DO NOTHING;
 
 -- Ингредиенты
-INSERT INTO ingredients (id, name, unit, is_allergen) VALUES 
+INSERT INTO ingredients (id, name, unit, is_allergen) VALUES
 (1, 'Картофель', 'гр', false),
 (2, 'Морковь', 'гр', false),
 (3, 'Соль', 'гр', false),
@@ -59,19 +73,24 @@ INSERT INTO ingredients (id, name, unit, is_allergen) VALUES
 (26, 'Манная крупа', 'гр', true),
 (27, 'Яйцо', 'шт', true),
 (28, 'Изюм светлый', 'гр', false),
-(29, 'Сметана', 'гр', false);
+(29, 'Сметана', 'гр', false)
+ON CONFLICT (name) DO NOTHING;
 
--- 3. ПОЛЬЗОВАТЕЛИ (ДОБАВЛЕНЫ is_blocked И is_verified)
-INSERT INTO users (id, username, email, password_hash, avatar_url, allergens, role_id, is_blocked, is_verified) VALUES 
-(1, 'test_user', 'test@example.com', 'hashed_password_1', '/static/uploads/avatar_5_2f7dea474072463b85ca18be8db9729a.jpg', '{"gluten", "lactose"}', 2, false, false),
-(2, 'chef_anna', 'anna@example.com', 'hashed_password_2', '/static/uploads/avatar_2_0a4a12cb4db94096b6fbff130d4a1e5c.jpg', '{}', 2, false, false),
-(3, 'foodie_max', 'max@example.com', 'hashed_password_3', '/static/uploads/avatar_4_c57cd95a6ca44e23b5de77dac51d32c7.jpg', '{"nuts"}', 2, false, false),
-(4, 'admin', 'admin@example.com', 'hashed_password_4', NULL, '{}', 3, false, false);
+-- 3. ПОЛЬЗОВАТЕЛИ
+-- Добавлены is_blocked, is_verified, token_version (NOT NULL в текущей схеме)
+INSERT INTO users (
+    id, username, email, password_hash, avatar_url, allergens, role_id,
+    is_blocked, is_verified, token_version
+) VALUES
+(1, 'test_user', 'test@example.com', 'hashed_password_1', '/static/uploads/avatar_5_2f7dea474072463b85ca18be8db9729a.jpg', '{"gluten", "lactose"}', 2, false, false, 0),
+(2, 'chef_anna', 'anna@example.com', 'hashed_password_2', '/static/uploads/avatar_2_0a4a12cb4db94096b6fbff130d4a1e5c.jpg', '{}', 2, false, false, 0),
+(3, 'foodie_max', 'max@example.com', 'hashed_password_3', '/static/uploads/avatar_4_c57cd95a6ca44e23b5de77dac51d32c7.jpg', '{"nuts"}', 2, false, false, 0),
+(4, 'admin', 'admin@example.com', 'hashed_password_4', NULL, '{}', 3, false, false, 0);
 
 SELECT setval('users_id_seq', (SELECT MAX(id) FROM users));
 
 -- 4. РЕЦЕПТЫ
-INSERT INTO recipes (id, title, description, cooking_time, servings, calories, author_id, category_id, image_url, is_private, created_at) VALUES 
+INSERT INTO recipes (id, title, description, cooking_time, servings, calories, author_id, category_id, image_url, is_private, created_at) VALUES
 (1, 'Классические пышные сырники', 'Идеальные сырники с хрустящей корочкой и кремовой серединкой. Минимум муки и максимум творога.', 30, 2, 290, 2, 5, '/static/uploads/syrniky_pink.jpg', false, NOW() - INTERVAL '1 day'),
 (2, 'Тестовый суп', 'Нежный диетический рецепт на миндальной и рисовой муке со спелыми лесными ягодами.', 30, 2, 180, 1, 1, '/static/uploads/test_soup.png', true, NOW() - INTERVAL '2 days'),
 (3, 'Запеченные сырники в духовке', 'Готовятся без лишнего масла на пергаменте: получаются воздушными, как творожное суфле.', 30, 2, 220, 1, 5, '/static/uploads/syrniki-in-oven.jpg', false, NOW() - INTERVAL '3 days'),
@@ -111,7 +130,7 @@ UNION ALL SELECT 6, id, 450 FROM ingredients WHERE name = 'Мука пшенич
 UNION ALL SELECT 6, id, 600 FROM ingredients WHERE name = 'Сметана 25%';
 
 -- 6. ШАГИ ПРИГОТОВЛЕНИЯ
-INSERT INTO steps (recipe_id, step_number, description) VALUES 
+INSERT INTO steps (recipe_id, step_number, description) VALUES
 (1, 1, 'Выложите творог в глубокую миску. Разомните его вилкой до получения однородной консистенции без крупных комочков. Добавьте яйцо и сахар.'),
 (1, 2, 'Сформируйте из творожной массы небольшие аккуратные шарики. Обваляйте каждый шарик в муке, стряхните излишки и слегка приплюсните.'),
 (1, 3, 'Разогрейте растительное масло на сковороде с толстым дном. Выложите сырники и обжаривайте на среднем огне по 3-4 минуты с каждой стороны.'),
@@ -134,15 +153,15 @@ INSERT INTO steps (recipe_id, step_number, description) VALUES
 (6, 4, 'Взбейте холодную жирную сметану с сахарной пудрой до пышности. Обильно промажьте остывшие коржи кремом, обсыпьте торт крошкой.');
 
 -- 7. ИЗБРАННОЕ, ОТЗЫВЫ, ДОСТУПЫ
-INSERT INTO favorites (user_id, recipe_id) VALUES 
+INSERT INTO favorites (user_id, recipe_id) VALUES
 (2, 2), (2, 6), (1, 6);
 
-INSERT INTO reviews (recipe_id, user_id, rating, comment) VALUES 
+INSERT INTO reviews (recipe_id, user_id, rating, comment) VALUES
 (1, 4, 5, 'Вопросов нет, все идеально!'),
 (2, 1, 5, 'Коммент сырники'),
 (3, 2, 5, 'Коммент сыр запеч в дух'),
 (5, 3, 5, 'Борщ'),
 (6, 2, 5, 'Медовик');
 
-INSERT INTO recipe_access (recipe_id, user_id) VALUES 
+INSERT INTO recipe_access (recipe_id, user_id) VALUES
 (2, 3);

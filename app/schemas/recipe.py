@@ -19,11 +19,13 @@ class IngredientOut(IngredientBase):
 
 class RecipeIngredientInput(BaseModel):
     ingredient_id: int
-    amount: float
+    amount: float = 0.0
+    amount_text: Optional[str] = None
 
 class RecipeIngredientOut(BaseModel):
     ingredient: IngredientOut
-    amount: float
+    amount: float = 0.0
+    amount_text: Optional[str] = None
     class Config:
         from_attributes = True
 
@@ -116,12 +118,12 @@ class SearchByIngredientsRequest(BaseModel):
 class ShoppingItemOut(BaseModel):
     id: int
     ingredient_name: str
-    amount: float
+    amount: float = 0.0
+    amount_text: Optional[str] = None
     unit: str
     is_bought: bool
     class Config:
         from_attributes = True
-
 
 
 class RecipeAccessGrantRequest(BaseModel):
@@ -137,3 +139,20 @@ class RecipeAccessOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class RecipeVersionOut(BaseModel):
+    id: int
+    recipe_id: int
+    version_number: int
+    changed_by: Optional[int] = None
+    changed_by_username: Optional[str] = None
+    comment: Optional[str] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class RecipeVersionDetailOut(RecipeVersionOut):
+    snapshot: dict

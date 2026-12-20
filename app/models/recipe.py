@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Text, ForeignKey, DateTime, Float, Boolean
+from sqlalchemy import Column, Integer, String, Text, ForeignKey, DateTime, Float, Boolean, JSON
 from sqlalchemy.orm import relationship
 from datetime import datetime, timezone
 from app.db import Base
@@ -26,7 +26,8 @@ class RecipeIngredient(Base):
     __tablename__ = "recipe_ingredients"
     recipe_id = Column(Integer, ForeignKey(FK_RECIPES_ID, ondelete="CASCADE"), primary_key=True)
     ingredient_id = Column(Integer, ForeignKey("ingredients.id", ondelete="CASCADE"), primary_key=True)
-    amount = Column(Float, nullable=False)
+    amount = Column(Float, nullable=False, default=0.0)
+    amount_text = Column(String(100), nullable=True)
     ingredient = relationship("Ingredient")
 
 class Step(Base):
@@ -59,6 +60,8 @@ class Recipe(Base):
     reviews = relationship("Review", back_populates="recipe", cascade=CASCADE_ALL_DELETE)
     access_list = relationship("RecipeAccess", back_populates="recipe", cascade=CASCADE_ALL_DELETE)
     favorites = relationship("Favorite", cascade=CASCADE_ALL_DELETE)
+    versions = relationship("RecipeVersion", back_populates="recipe", cascade=CASCADE_ALL_DELETE, order_by="RecipeVersion.version_number")
+
 
 class Favorite(Base):
     __tablename__ = "favorites"
@@ -82,6 +85,22 @@ class ShoppingListItem(Base):
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey(FK_USERS_ID, ondelete="CASCADE"), nullable=False)
     ingredient_name = Column(String(100), nullable=False)
-    amount = Column(Float, nullable=False)
+    amount = Column(Float, nullable=False, default=0.0)
+    amount_text = Column(String(100), nullable=True)
     unit = Column(String(20), nullable=False)
     is_bought = Column(Boolean, default=False)
+
+
+class RecipeVersion(Base):
+    __tablename__ = "recipe_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    recipe_id = Column(Integer, ForeignKey(FK_RECIPES_ID, ondelete="CASCADE"), nullable=False, index=True)
+    version_number = Column(Integer, nullable=False)
+    snapshot = Column(JSON, nullable=False)  # полный снимок рецепта
+    changed_by = Column(Integer, ForeignKey(FK_USERS_ID, ondelete="SET NULL"), nullable=True)
+    comment = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    recipe = relationship("Recipe", back_populates="versions")
+    author = relationship("User")

@@ -119,10 +119,11 @@ def add_recipe_to_shopping_list(
     for ring in recipe.ingredients:
         db.add(
             ShoppingListItem(
-                user_id=current_user.id,
-                ingredient_name=ring.ingredient.name,
-                amount=ring.amount,
-                unit=ring.ingredient.unit,
+            user_id=current_user.id,
+            ingredient_name=ring.ingredient.name,
+            amount=ring.amount,
+            amount_text=ring.amount_text,
+            unit=ring.ingredient.unit,
             )
         )
     db.commit()
@@ -221,13 +222,69 @@ async def websocket_chat_endpoint(
         db.rollback()
         print(f"[WS REPLY] ошибка загрузки офлайн-ответов: {e}")
 
+    # 3. Доставляем пропущенные групповые рассылки, пока пользователь был офлайн
+    try:
+        broadcast_prefix = f"[BROADCAST_TO:{effective_user_id}] "
+        pending_broadcasts = (
+            db.query(Review)
+            .filter(
+                Review.rating == 1,
+                Review.comment.like(f"{broadcast_prefix}%"),
+            )
+            .order_by(Review.id.asc())
+            .all()
+        )
+        if pending_broadcasts:
+            for br in pending_broadcasts:
+                br_body = br.comment.replace(broadcast_prefix, "", 1)
+                await websocket.send_text(f"[РАССЫЛКА ОТ АДМИНА]: {br_body}")
+                br.comment = f"[BROADCAST_SENT:{effective_user_id}] {br_body}"
+            db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[WS BROADCAST] ошибка загрузки офлайн-рассылок: {e}")
+
     try:
         while True:
             data = await websocket.receive_text()
 
             if data.startswith("!broadcast "):
-                announcement_text = data.replace("!broadcast ", "", 1)
-                await manager.broadcast_announcement(effective_user_id, announcement_text)
+                if effective_role not in ["admin", "moderator"]:
+                    continue
+
+                announcement_text = data.replace("!broadcast ", "", 1).strip()
+                if not announcement_text:
+                    continue
+
+                # 1. Отправляем всем, кто сейчас онлайн
+                delivered_uids = set()
+                for uid, conn in list(manager.active_connections.items()):
+                    try:
+                        await conn["socket"].send_text(f"[РАССЫЛКА ОТ АДМИНА]: {announcement_text}")
+                        delivered_uids.add(uid)
+                    except Exception as e:
+                        print(f"[WS BROADCAST] ошибка отправки uid={uid}: {e}")
+
+                # 2. Всем зарегистрированным пользователям, которые сейчас офлайн, сохраняем в БД
+                try:
+                    rec_id, uid_for_db = _get_support_storage_ids(db, effective_user_id)
+                    if rec_id and uid_for_db:
+                        all_users = db.query(User).filter(User.is_blocked == False).all()  # noqa: E712
+                        for u in all_users:
+                            if u.id == effective_user_id or u.id in delivered_uids:
+                                continue
+                            db.add(
+                                Review(
+                                    recipe_id=rec_id,
+                                    user_id=uid_for_db,
+                                    rating=1,
+                                    comment=f"[BROADCAST_TO:{u.id}] {announcement_text}",
+                                )
+                            )
+                        db.commit()
+                except Exception as e:
+                    db.rollback()
+                    print(f"[WS BROADCAST] ошибка сохранения офлайн-рассылки: {e}")
 
             elif data.startswith("!reply "):
                 if effective_role not in ["admin", "moderator"]:
@@ -308,10 +365,10 @@ async def websocket_chat_endpoint(
                 await websocket.send_text(f"Сервер получил: {data}")
 
     except WebSocketDisconnect:
-        manager.disconnect(effective_user_id)
+        manager.disconnect(effective_user_id, websocket)
     except Exception as e:
         print(f"[WS CHAT ERROR] {e}")
-        manager.disconnect(effective_user_id)
+        manager.disconnect(effective_user_id, websocket)
 
 
 STATIC_RECIPE_TITLES = {
@@ -343,6 +400,7 @@ def get_recipe_comments(recipe_id: int, db: Session = Depends(get_db)):
             Review.recipe_id == recipe_id,
             ~Review.comment.like("[SUPPORT%"),
             ~Review.comment.like("[REPLY_%"),
+            ~Review.comment.like("[BROADCAST%"),
         )
         .order_by(Review.created_at.asc(), Review.id.asc())
         .all()

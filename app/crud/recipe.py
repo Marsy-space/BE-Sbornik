@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.logging import get_logger
 from app.core.files import delete_upload_if_unused
-from app.models.recipe import Favorite, Ingredient, Recipe, RecipeIngredient, Step
+from app.models.recipe import Favorite, Ingredient, Recipe, RecipeIngredient, Step, RecipeVersion
 from app.models.recipe_access import RecipeAccess
 from app.models.user import User
 from app.schemas.recipe import RecipeCreate, RecipeUpdate
@@ -48,10 +48,11 @@ def _sync_ingredients(db: Session, recipe_id: int, ingredients_data) -> None:
     added_ids = set()
     for ing in ingredients_data:
         ing_id = ing.ingredient_id if hasattr(ing, "ingredient_id") else ing["ingredient_id"]
-        amount = ing.amount if hasattr(ing, "amount") else ing["amount"]
-        if ing_id not in added_ids:
-            db.add(RecipeIngredient(recipe_id=recipe_id, ingredient_id=ing_id, amount=amount))
-            added_ids.add(ing_id)
+    amount = (ing.amount if hasattr(ing, "amount") else ing.get("amount")) or 0.0
+    amount_text = ing.amount_text if hasattr(ing, "amount_text") else ing.get("amount_text")
+    if ing_id not in added_ids:
+        db.add(RecipeIngredient(recipe_id=recipe_id, ingredient_id=ing_id, amount=amount, amount_text=amount_text))
+        added_ids.add(ing_id)
 
 
 def _sync_steps(db: Session, recipe_id: int, steps_data) -> None:
@@ -84,6 +85,9 @@ def create_recipe(db: Session, data: RecipeCreate, author_id: int) -> Recipe:
     if steps_data:
         _sync_steps(db, recipe.id, steps_data)
 
+    db.flush()
+    db.refresh(recipe)
+    save_recipe_version(db, recipe, changed_by=author_id, comment="Создание рецепта")
     db.commit()
     db.refresh(recipe)
     logger.info(f"Создан рецепт id={recipe.id} автором id={author_id}")
@@ -212,18 +216,14 @@ def list_recipes(
     return query.distinct().offset(skip).limit(limit).all()
 
 
-def update_recipe(
-    db: Session,
-    recipe_id: int,
-    data: RecipeUpdate,
-    actor_id: int,
-    actor_role_id: int = 2,
-) -> Recipe | None:
+def update_recipe(db, recipe_id, data, actor_id, actor_role_id=2):
     recipe = db.query(Recipe).filter(Recipe.id == recipe_id).first()
     if not recipe:
         return None
     if recipe.author_id != actor_id and actor_role_id != 3:
         return None
+
+    db.refresh(recipe)
 
     old_image_url = recipe.image_url
     old_step_images = {st.image_url for st in recipe.steps if st.image_url}
@@ -240,9 +240,12 @@ def update_recipe(
     if steps_data is not None:
         _sync_steps(db, recipe.id, steps_data)
 
+    db.flush()
+    db.refresh(recipe)
+    save_recipe_version(db, recipe, changed_by=actor_id, comment="Редактирование рецепта")
     db.commit()
 
-    # после коммита удаляем старые файлы, если они больше не используются
+    # удаление неиспользуемых файлов
     new_step_images = {st.image_url for st in db.query(Step).filter(Step.recipe_id == recipe.id).all() if st.image_url}
     candidates = ({old_image_url} if old_image_url else set()) | (old_step_images - new_step_images)
     for url in candidates:
