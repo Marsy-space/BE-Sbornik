@@ -23,6 +23,7 @@ RUN mkdir -p /app/logs /app/static/uploads \
     && chown -R app:app /app /app/logs /app/static
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=app:app app/ ./app/
+COPY --chown=app:app static/ ./static/
 
 USER app
 EXPOSE 8000
