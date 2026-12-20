@@ -48,10 +48,11 @@ def _sync_ingredients(db: Session, recipe_id: int, ingredients_data) -> None:
     added_ids = set()
     for ing in ingredients_data:
         ing_id = ing.ingredient_id if hasattr(ing, "ingredient_id") else ing["ingredient_id"]
-        amount = ing.amount if hasattr(ing, "amount") else ing["amount"]
-        if ing_id not in added_ids:
-            db.add(RecipeIngredient(recipe_id=recipe_id, ingredient_id=ing_id, amount=amount))
-            added_ids.add(ing_id)
+    amount = (ing.amount if hasattr(ing, "amount") else ing.get("amount")) or 0.0
+    amount_text = ing.amount_text if hasattr(ing, "amount_text") else ing.get("amount_text")
+    if ing_id not in added_ids:
+        db.add(RecipeIngredient(recipe_id=recipe_id, ingredient_id=ing_id, amount=amount, amount_text=amount_text))
+        added_ids.add(ing_id)
 
 
 def _sync_steps(db: Session, recipe_id: int, steps_data) -> None:

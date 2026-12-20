@@ -119,10 +119,11 @@ def add_recipe_to_shopping_list(
     for ring in recipe.ingredients:
         db.add(
             ShoppingListItem(
-                user_id=current_user.id,
-                ingredient_name=ring.ingredient.name,
-                amount=ring.amount,
-                unit=ring.ingredient.unit,
+            user_id=current_user.id,
+            ingredient_name=ring.ingredient.name,
+            amount=ring.amount,
+            amount_text=ring.amount_text,
+            unit=ring.ingredient.unit,
             )
         )
     db.commit()

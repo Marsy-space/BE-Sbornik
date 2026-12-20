@@ -19,11 +19,13 @@ class IngredientOut(IngredientBase):
 
 class RecipeIngredientInput(BaseModel):
     ingredient_id: int
-    amount: float
+    amount: float = 0.0
+    amount_text: Optional[str] = None
 
 class RecipeIngredientOut(BaseModel):
     ingredient: IngredientOut
-    amount: float
+    amount: float = 0.0
+    amount_text: Optional[str] = None
     class Config:
         from_attributes = True
 
@@ -116,7 +118,8 @@ class SearchByIngredientsRequest(BaseModel):
 class ShoppingItemOut(BaseModel):
     id: int
     ingredient_name: str
-    amount: float
+    amount: float = 0.0
+    amount_text: Optional[str] = None
     unit: str
     is_bought: bool
     class Config:
