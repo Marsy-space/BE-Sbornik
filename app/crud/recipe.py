@@ -48,11 +48,16 @@ def _sync_ingredients(db: Session, recipe_id: int, ingredients_data) -> None:
     added_ids = set()
     for ing in ingredients_data:
         ing_id = ing.ingredient_id if hasattr(ing, "ingredient_id") else ing["ingredient_id"]
-    amount = (ing.amount if hasattr(ing, "amount") else ing.get("amount")) or 0.0
-    amount_text = ing.amount_text if hasattr(ing, "amount_text") else ing.get("amount_text")
-    if ing_id not in added_ids:
-        db.add(RecipeIngredient(recipe_id=recipe_id, ingredient_id=ing_id, amount=amount, amount_text=amount_text))
-        added_ids.add(ing_id)
+        amount = (ing.amount if hasattr(ing, "amount") else ing.get("amount")) or 0.0
+        amount_text = ing.amount_text if hasattr(ing, "amount_text") else ing.get("amount_text")
+        if ing_id not in added_ids:
+            db.add(RecipeIngredient(
+                recipe_id=recipe_id,
+                ingredient_id=ing_id,
+                amount=amount,
+                amount_text=amount_text,
+            ))
+            added_ids.add(ing_id)
 
 
 def _sync_steps(db: Session, recipe_id: int, steps_data) -> None:
@@ -318,7 +323,6 @@ def can_view_recipe(db: Session, recipe: Recipe, user_id: int | None, role_id: i
 
 
 def _serialize_recipe(recipe: Recipe) -> dict:
-    """Полный снимок рецепта для истории версий. Картинки — только пути, не base64."""
     return {
         "title": recipe.title,
         "description": recipe.description,
@@ -329,7 +333,11 @@ def _serialize_recipe(recipe: Recipe) -> dict:
         "image_url": recipe.image_url,
         "is_private": recipe.is_private,
         "ingredients": [
-            {"ingredient_id": ri.ingredient_id, "amount": ri.amount}
+            {
+                "ingredient_id": ri.ingredient_id,
+                "amount": ri.amount,
+                "amount_text": ri.amount_text,
+            }
             for ri in recipe.ingredients
         ],
         "steps": [
